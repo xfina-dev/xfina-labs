@@ -2331,7 +2331,7 @@
      "links": [
       {
        "label": "CSGOLD NAV history (Excel)",
-       "url": "https://www.ishares.com/ch/individual/en/products/261149/ishares-gold-ch-fund/1535604580403.ajax?fileType=xls&fileName=Gold-ETF-CH_fund&dataType=fund"
+       "url": "https://www.blackrock.com/varnish-api/uk-retail01-product-data/product-data/api/v1/get-fund-document?appType=PRODUCT_PAGE&appSubType=ISHARES&targetSite=ishares-ch&locale=en_CH&portfolioId=261149&component=fundDownloadV2&userType=individual"
       },
       {
        "label": "CSGOLD fund page",

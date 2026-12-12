@@ -175,6 +175,13 @@ live as soon as it lands; the dates below are when it did.
 
 ### Fixed
 
+- The stored download address for the iShares Gold ETF (CH) answers with a page
+  rather than the fund's file. It was the only one of the twenty-one still in
+  iShares' older `.ajax?fileType=xls` form, which that site no longer serves; the
+  address on the fund's own page is the same `get-fund-document` form every other
+  fund uses, with Switzerland's own site and locale. Read off the page rather than
+  guessed, since a wrong address here answers HTTP 200 with HTML.
+
 - An Update of a bookmarklet's data no longer leaves the current financial year
   in slivers. It asked for the day after the last one it had, so updating on a
   Friday wrote a five-day file, and a month of updating left a dozen of them
