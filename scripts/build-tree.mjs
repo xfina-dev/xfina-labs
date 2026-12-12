@@ -229,11 +229,10 @@ async function isharesInception(url) {
     return m ? `${m[1]}-${String(+m[2] + 1).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}` : null;
   } catch { return null; }
 }
-const TODAY_ISO = new Date().toISOString().slice(0, 10);
 const epoch = (d) => Math.floor(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 1000);
 // Yahoo's own history page at its full daily range (the address its date picker produces). Only the two S&P 500
 // index rows use Yahoo, which has no download button; no bookmark is offered for it.
-const yahooRange = (sym, since) => `https://finance.yahoo.com/quote/${encodeURIComponent(sym)}/history/?period1=${epoch(since)}&period2=${epoch(TODAY_ISO) + 86400}&frequency=1d`;
+const yahooRange = (sym, since) => `https://finance.yahoo.com/quote/${encodeURIComponent(sym)}/history/?period1=${epoch(since)}&period2={todayEnd}&frequency=1d`;
 // Tiingo: the ticker's page there. Data comes from Tiingo's API with the user's own free token, through the Xfina
 // bookmark on tiingo.com (Tiingo's API refuses calls from other websites).
 const tiingo = (t) => `https://www.tiingo.com/${t.toLowerCase()}/overview`;
@@ -242,14 +241,14 @@ const tiingo = (t) => `https://www.tiingo.com/${t.toLowerCase()}/overview`;
 // etf/UK/XLON/SGLD for a London listing.
 const mdy = (d) => `${d.slice(5, 7)}/${d.slice(8, 10)}/${d.slice(0, 4)}`;
 const wsjPage = (path) => `https://www.wsj.com/market-data/quotes/${path}/historical-prices`;
-const wsjDownload = (path, since) => {
-  const days = Math.ceil((epoch(TODAY_ISO) - epoch(since)) / 86400) + 1;
-  return `${wsjPage(path)}/download?MOD_VIEW=page&num_rows=${days}&range_days=${days}&startDate=${mdy(since)}&endDate=${mdy(TODAY_ISO)}`;
-};
+const wsjDownload = (path, since) =>
+  `${wsjPage(path)}/download?MOD_VIEW=page&num_rows={daysSince:${since}}&range_days={daysSince:${since}}&startDate=${mdy(since)}&endDate={todayMdy}`;
 // Nasdaq's own index-history export, direct and unauthenticated (confirmed live 2026-09-28, a real .xlsx). `since`
-// is the index's own "All" start date; the end date is always today, so this URL only ever needs regenerating
-// when the script itself is re-run (the guide.js UI builds its own current end date the same way for other sources).
-const nasdaqExport = (symbol, since) => `https://indexes.nasdaq.com/Index/ExportHistory/${symbol}?startDate=${since}T00:00:00.000&endDate=${new Date().toISOString().slice(0, 10)}T00:00:00.000&timeOfDay=EOD`;
+// is the index's own "All" start date. `endDate` is required -- without it the endpoint answers 400 -- and it must
+// be today, so it is left as a token for guide.js to fill in when the page loads. Writing the date here instead
+// froze it at the day this script last ran: it read 2026-09-28 until 2026-12-12, and every download in between
+// stopped there, which looked exactly like Nasdaq having gone stale.
+const nasdaqExport = (symbol, since) => `https://indexes.nasdaq.com/Index/ExportHistory/${symbol}?startDate=${since}T00:00:00.000&endDate={today}T00:00:00.000&timeOfDay=EOD`;
 const ishUk = (id, slug) => `https://www.ishares.com/uk/individual/en/products/${id}/${slug}`;
 const ishUs = (id, slug) => `https://www.ishares.com/us/products/${id}/${slug}`;
 const ishCh = (id, slug) => `https://www.ishares.com/ch/individual/en/products/${id}/${slug}`;

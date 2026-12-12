@@ -2313,7 +2313,7 @@
       },
       {
        "label": "ZGLDUS download (CSV)",
-       "url": "https://www.wsj.com/market-data/quotes/etf/CH/XSWX/ZGLDUS/historical-prices/download?MOD_VIEW=page&num_rows=6469&range_days=6469&startDate=01/16/2009&endDate=10/02/2026"
+       "url": "https://www.wsj.com/market-data/quotes/etf/CH/XSWX/ZGLDUS/historical-prices/download?MOD_VIEW=page&num_rows={daysSince:2009-01-16}&range_days={daysSince:2009-01-16}&startDate=01/16/2009&endDate={todayMdy}"
       }
      ],
      "asset": "Gold"
@@ -2366,7 +2366,7 @@
       },
       {
        "label": "PHYS download (CSV)",
-       "url": "https://www.wsj.com/market-data/quotes/etf/PHYS/historical-prices/download?MOD_VIEW=page&num_rows=6063&range_days=6063&startDate=02/26/2010&endDate=10/02/2026"
+       "url": "https://www.wsj.com/market-data/quotes/etf/PHYS/historical-prices/download?MOD_VIEW=page&num_rows={daysSince:2010-02-26}&range_days={daysSince:2010-02-26}&startDate=02/26/2010&endDate={todayMdy}"
       }
      ],
      "asset": "Gold",
@@ -2408,7 +2408,7 @@
       },
       {
        "label": "SGLD download (CSV)",
-       "url": "https://www.wsj.com/market-data/quotes/etf/UK/XLON/SGLD/historical-prices/download?MOD_VIEW=page&num_rows=6254&range_days=6254&startDate=08/19/2009&endDate=10/02/2026"
+       "url": "https://www.wsj.com/market-data/quotes/etf/UK/XLON/SGLD/historical-prices/download?MOD_VIEW=page&num_rows={daysSince:2009-08-19}&range_days={daysSince:2009-08-19}&startDate=08/19/2009&endDate={todayMdy}"
       }
      ],
      "asset": "Gold"
@@ -2840,7 +2840,7 @@
      "links": [
       {
        "label": "^GSPC history, full range",
-       "url": "https://finance.yahoo.com/quote/%5EGSPC/history/?period1=-1325635200&period2=1790985600&frequency=1d"
+       "url": "https://finance.yahoo.com/quote/%5EGSPC/history/?period1=-1325635200&period2={todayEnd}&frequency=1d"
       }
      ]
     },
@@ -2856,7 +2856,7 @@
      "links": [
       {
        "label": "^SP500TR history, full range",
-       "url": "https://finance.yahoo.com/quote/%5ESP500TR/history/?period1=568252800&period2=1790985600&frequency=1d"
+       "url": "https://finance.yahoo.com/quote/%5ESP500TR/history/?period1=568252800&period2={todayEnd}&frequency=1d"
       }
      ]
     }
@@ -2884,7 +2884,7 @@
       },
       {
        "label": "NDX download (Excel)",
-       "url": "https://indexes.nasdaq.com/Index/ExportHistory/NDX?startDate=1985-01-31T00:00:00.000&endDate=2026-09-28T00:00:00.000&timeOfDay=EOD"
+       "url": "https://indexes.nasdaq.com/Index/ExportHistory/NDX?startDate=1985-01-31T00:00:00.000&endDate={today}T00:00:00.000&timeOfDay=EOD"
       }
      ]
     },
@@ -2904,7 +2904,7 @@
       },
       {
        "label": "XNDX download (Excel)",
-       "url": "https://indexes.nasdaq.com/Index/ExportHistory/XNDX?startDate=1999-03-04T00:00:00.000&endDate=2026-09-28T00:00:00.000&timeOfDay=EOD"
+       "url": "https://indexes.nasdaq.com/Index/ExportHistory/XNDX?startDate=1999-03-04T00:00:00.000&endDate={today}T00:00:00.000&timeOfDay=EOD"
       }
      ]
     }

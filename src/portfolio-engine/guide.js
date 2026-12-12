@@ -10,6 +10,7 @@
 //
 // Xfina reads each source's own format, so nothing here asks the user to reshape a file.
 import tree from './tree.json';
+import { freshenLinks } from './freshen.js';
 
 export const CLASSES = [
   { id: 'equity', title: 'Equity', blurb: 'Stock indices, index ETFs and index funds' },
@@ -216,7 +217,15 @@ export const dateNote = (i) => (i.inception ? `History from ${i.inception}` : i.
 export const yearsOf = (i) => (i.inception ? Math.max(0, Math.floor((Date.now() - new Date(i.inception).getTime()) / (365.2425 * 864e5))) : null);
 export const dateSourceNote = (i) => (i.inception ? DATE_SOURCE[i.dateSource] || '' : '');
 
-export const nodes = tree.nodes;
+// Download addresses that must end at today carry a token in the tree; it is filled in here, once, as the
+// module loads. See freshen.js for why the date cannot live in tree.json itself.
+export const nodes = tree.nodes.map((n) => ({
+  ...n,
+  instruments: n.instruments.map((i) => {
+    const f = freshenLinks(i);
+    return i.alts ? { ...f, alts: i.alts.map((a) => freshenLinks(a)) } : f;
+  }),
+}));
 export const generatedAt = tree.generatedAt;
 const same = (n, cls, region, vehicle, listing) => n.class === cls && n.region === region && n.vehicle === vehicle && (n.listing || null) === (listing || null);
 

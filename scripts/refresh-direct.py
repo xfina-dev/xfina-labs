@@ -2,11 +2,18 @@
 """Re-download the datasets whose download really is one address.
 
 Of the eleven publishers the Series download page offers, most hand over a file
-only after a form is filled in, which is what the bookmarklets are for. Two just
-serve the file: iShares, per fund, and SPDR Gold. Their addresses are already in
-`src/portfolio-engine/tree.json`, beside the fund they belong to, under a link
-whose label ends "(Excel)" -- so this reads them from there rather than keeping a
-second list to drift out of step.
+only after a form is filled in, which is what the bookmarklets are for. Three
+just serve the file: iShares, per fund; SPDR Gold; and Nasdaq's index export,
+per index. Their addresses are already in `src/portfolio-engine/tree.json`,
+beside the fund they belong to, under a link whose label ends "(Excel)" -- so
+this reads them from there rather than keeping a second list to drift out of
+step.
+
+Nasdaq's address has to name the last day it covers, and that date is held in
+the tree as a `{today}` token, because a real date written there freezes: it
+read 2026-09-28 for ten weeks and every download in that time stopped on 28
+September. `freshen` fills the tokens in at fetch time, the same way guide.js
+does for the page. See src/portfolio-engine/freshen.js.
 
 Every answer is checked before it is written. A publisher that is unhappy, or
 behind a bot check, replies with an HTML page and HTTP 200, and an unattended
@@ -24,10 +31,27 @@ import argparse, datetime as dt, hashlib, json, os, re, shutil, sys, urllib.erro
 HERE = os.path.dirname(os.path.abspath(__file__))
 TREE = os.path.join(HERE, '..', 'src', 'portfolio-engine', 'tree.json')
 # Where each publisher's files live in the data folder.
-FOLDER = {'ishares': 'ishares', 'spdrgold': 'spdr'}
+FOLDER = {'ishares': 'ishares', 'spdrgold': 'spdr', 'nasdaqIndex': 'nasdaq'}
 UA = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0 Safari/537.36')
 MIN_BYTES = 10_000
+
+
+def freshen(url, today=None):
+    """Fill in the date tokens the tree holds. Mirrors src/portfolio-engine/freshen.js.
+
+    Local date, not UTC: these publishers mean their own calendar day.
+    """
+    d = today or dt.date.today()
+    out = (url.replace('{today}', d.isoformat())
+              .replace('{todayMdy}', '%02d/%02d/%d' % (d.month, d.day, d.year))
+              .replace('{todayEnd}', str(int((d + dt.timedelta(days=1) - dt.date(1970, 1, 1)).days) * 86400)))
+    # WSJ's row count, which has to grow with the range or the file is cut short.
+    out = re.sub(r'\{daysSince:(\d{4})-(\d{2})-(\d{2})\}',
+                 lambda m: str((d - dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))).days + 1), out)
+    if '{' in out:
+        raise SystemExit('unknown token in a stored address: ' + out)
+    return out
 
 
 def targets(tree):
@@ -44,7 +68,7 @@ def targets(tree):
                     if url in seen:
                         continue
                     seen.add(url)
-                    out.append((how, o.get('name') or o.get('ticker') or '?', l['label'], url))
+                    out.append((how, o.get('name') or o.get('ticker') or '?', l['label'], freshen(url)))
             for v in o.values():
                 walk(v)
         elif isinstance(o, list):

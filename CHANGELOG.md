@@ -7,6 +7,19 @@ live as soon as it lands; the dates below are when it did.
 
 ### Added
 
+- Download addresses that must end at today are filled in when the page loads,
+  instead of carrying whatever date `build-tree.mjs` last ran on. Nasdaq's index
+  export held `endDate=2026-09-28` from late September until 12 December, so every
+  NDX and XNDX download taken in those ten weeks stopped on 28 September, which
+  from the outside was indistinguishable from Nasdaq having stopped publishing --
+  three downloads on three different days returned the same 6,938 rows. WSJ's three
+  addresses had frozen the same way at 2 October, and Yahoo's two at the same date.
+  The generator now writes a token (`{today}`, `{todayMdy}`, `{todayEnd}`, and
+  `{daysSince:<date>}` for the row count WSJ wants alongside its range) and
+  `freshen.js` fills it in, so an address cannot go stale between runs of a script.
+  Nasdaq is also now one of the publishers `refresh-direct.py` fetches, since its
+  export is a single address: NDX and XNDX no longer need a download by hand.
+
 - Two scripts for the folder downloads are kept in, `scripts/tidy-data.py` and
   `scripts/refresh-direct.py`. The bookmarklets ask for one folder per run, so a
   run's files land flat in a folder named for the day, while the folder's own
