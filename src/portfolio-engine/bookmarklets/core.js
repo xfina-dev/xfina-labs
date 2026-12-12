@@ -12,7 +12,11 @@
     Update picks it up. Full history redoes everything from each dataset's start. Custom takes a start and an end date.
   - Windows. A range is cut into blocks of up to `years` financial years (April to March). Every block ends on
     31 March except the last, which ends on the range's end; a range within one block is a single file.
-    years 0 means one file for any range.
+    years 0 means one file for any range. An Update starts its first window at 1 April of the financial year the
+    new data falls in, not at the day after the last one: a week's update would otherwise be a week-long file, and
+    a few of them leave the current year in slivers. Re-asking for the year so far costs the same one request and
+    gives one whole file per financial year, each run's file superseding the last. Whether a dataset is up to date
+    is still judged on the day after the last one, so snapping back never makes an up-to-date dataset look stale.
   - Showing the work. Each field is outlined in green for a moment before it is changed (!important, as some sites
     turn outlines off everywhere, NSE among them).
   - Pacing. Two short pauses per file, 6 to 9 seconds in all, as a person would take. A spinner shows while
@@ -82,6 +86,7 @@ var xfinaPanel = function (A) {
     }
     return o;
   };
+  var apr = function (d) { return new Date(d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, 3, 1); };
   var wins = function (f, t) {
     if (f > t) return [];
     return A.years ? fy(f, t, A.years) : [[f, t]];
@@ -105,13 +110,18 @@ var xfinaPanel = function (A) {
       var l = mem[x.id] ? parse(mem[x.id]) : null;
       var f = s;
       var t = today;
+      var nx = null;
       if (mode === 'C') {
         if (cf) f = parse(cf);
         if (ct) t = parse(ct);
         if (f < s) f = s;
         if (t > today) t = today;
-      } else if (mode === 'U' && l) f = day(l, 1);
-      return { x: x, s: s, f: f, t: t, w: mode === 'U' && l && f >= t ? [] : wins(f, t), k: 0, st: '' };
+      } else if (mode === 'U' && l) {
+        nx = day(l, 1);
+        f = apr(nx);
+        if (f < s) f = s;
+      }
+      return { x: x, s: s, f: f, t: t, w: nx && nx >= t ? [] : wins(f, t), k: 0, st: '' };
     });
   };
   var left = function () { return run.reduce(function (n, r) { return n + (r.st === 'skip' ? 0 : r.w.length - r.k); }, 0); };

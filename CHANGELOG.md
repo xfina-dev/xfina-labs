@@ -159,6 +159,16 @@ live as soon as it lands; the dates below are when it did.
 
 ### Fixed
 
+- An Update of a bookmarklet's data no longer leaves the current financial year
+  in slivers. It asked for the day after the last one it had, so updating on a
+  Friday wrote a five-day file, and a month of updating left a dozen of them
+  beside each other -- worst on NSE Indices, whose page takes only one year per
+  request, so a financial year was already its own file. An Update now starts at
+  1 April of the year the new data falls in: the same one request per dataset,
+  and one whole file per financial year, each run's superseding the last.
+  Whether a dataset is up to date is still judged on the day after the last one,
+  so nothing that was up to date now looks stale, and Full history is unchanged.
+
 - A series' View, Use and delete controls sit on one line. The column they share
   is narrower than the three of them, so each had wrapped onto a line of its
   own.
