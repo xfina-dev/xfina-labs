@@ -81,7 +81,21 @@ RANGES = [
                 r'(?P<a>\d{4}-\d{2}-\d{2}) - (?P<b>\d{4}-\d{2}-\d{2})\s+- (?P<freq>\w+)', re.I), '%Y-%m-%d'),
 ]
 
+# A browser downloading the same file twice names the second copy "... (1).xlsx". The suffix sits between the
+# publisher's name and the extension, where it breaks every pattern that reads a range off the end of the name,
+# so the file ends up with no instrument and no range -- and a file with no range is never compared against any
+# other, which is how an "EODHist_..._XNDX (1).xlsx" stayed in place while the copy beside it was retired. The
+# suffix is read past here. Files are still moved under the name they really have: this only affects matching.
+DUP = re.compile(r' \((\d+)\)(?=\.[^.]*$)')
+
+
+def plain(name):
+    """The name as the publisher wrote it, without a browser's " (1)"."""
+    return DUP.sub('', name)
+
+
 def declared(name):
+    name = plain(name)
     for pat, fmt in RANGES:
         m = pat.match(name)
         if not m:
@@ -103,6 +117,7 @@ def declared(name):
 
 def classify(rel, name):
     """(publisher, instrument) for one file, or (None, None) if unrecognised."""
+    name = plain(name)
     top = rel.split(os.sep)[0] if os.sep in rel else ''
     if top in PUBLISHER_DIRS:
         pub = PUBLISHER_DIRS[top]
@@ -279,15 +294,30 @@ def main():
         if len(contained) > 12:
             print('  ... and %d more' % (len(contained) - 12))
         print('  %d files, %.2f MB' % (len(contained), sum(x.size for x in contained) / 1e6))
+        moved = list(contained)
         if a.apply:
+            moved, stuck = [], []
             for x in contained:
-                d = os.path.join(root, 'superseded', 'contained', os.path.basename(x.at))
+                # Two contained copies can carry the same name -- the same download taken twice, one of them
+                # into a run folder. The first takes the plain name; the rest went silently nowhere before,
+                # having already been reported as retired and counted as gone, so the folder kept a file the
+                # run said it had dealt with. They go under the folder they came from instead.
+                base = os.path.basename(x.at)
+                d = os.path.join(root, 'superseded', 'contained', base)
+                if os.path.exists(d):
+                    sub = os.path.dirname(x.rel).replace(os.sep, '-') or 'held'
+                    d = os.path.join(root, 'superseded', 'contained', sub, base)
+                if os.path.exists(d):
+                    stuck.append(x)
+                    continue
                 os.makedirs(os.path.dirname(d), exist_ok=True)
-                if not os.path.exists(d):
-                    shutil.move(x.at, d)
-            print('  moved to superseded/contained/ -- nothing deleted, that is yours to do')
+                shutil.move(x.at, d)
+                moved.append(x)
+            print('  moved %d to superseded/contained/ -- nothing deleted, that is yours to do' % len(moved))
+            for x in stuck:
+                print('  !  %s stays: superseded/contained/ already holds that name' % x.rel)
 
-    gone = {x.at for x in contained}
+    gone = {x.at for x in moved} if contained else set()
     inv = {}
     for (pub, inst), v in sorted(placed.items()):
         live = [x for x in v if x.at not in gone]

@@ -7,6 +7,17 @@ live as soon as it lands; the dates below are when it did.
 
 ### Added
 
+- `tidy-data.py` no longer reports a file as retired without moving it. Two
+  copies wholly inside a third can carry the same name -- the same download taken
+  twice, one of them into a run folder -- and only the first could take that name
+  in `superseded/contained/`; the rest went nowhere, having already been printed
+  as retired and counted out of `sources.json`, so the folder kept a file the run
+  said it had dealt with. They go under the folder they came from now, and a copy
+  that still cannot move says so. A browser's " (1)" suffix is also read past
+  when matching: it sits between the publisher's name and the extension, where it
+  stopped the range being read at all, and a file with no range is never compared
+  against any other.
+
 - Download addresses that must end at today are filled in when the page loads,
   instead of carrying whatever date `build-tree.mjs` last ran on. Nasdaq's index
   export held `endDate=2026-09-28` from late September until 12 December, so every
