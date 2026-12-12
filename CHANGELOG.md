@@ -175,6 +175,17 @@ live as soon as it lands; the dates below are when it did.
 
 ### Fixed
 
+- NSE has moved from `nseindia.com` to `nseindia.in`, and the old address now
+  answers 301 to the new one. That broke the ETF bookmark outright rather than
+  merely sending it the long way round: the panel compares the page's hostname
+  with the one it expects and, on a mismatch, navigates to the address it holds --
+  so it sent the browser to `.com`, which redirected back to `.in`, which the
+  panel again found wrong. Pressing the bookmark just bounced.
+  Every address Xfina Labs holds for NSE is now the `.in` one, `scripts/build-tree.mjs`
+  included, so a regenerated tree keeps the fix. The page itself is unchanged --
+  each field the bookmark fills in is still there under the same id. niftyindices.com
+  and amfiindia.com have not moved.
+
 - The stored download address for the iShares Gold ETF (CH) answers with a page
   rather than the fund's file. It was the only one of the twenty-one still in
   iShares' older `.ajax?fileType=xls` form, which that site no longer serves; the

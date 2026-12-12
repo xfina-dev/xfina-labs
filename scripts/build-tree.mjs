@@ -143,7 +143,7 @@ function oldestFirst(rows, vehicle) {
 }
 
 // ---------------------------------------------------------------- India ETFs, from NSE
-// Indian ETFs trade on NSE under a ticker, so the list comes from NSE (https://www.nseindia.com/api/etf:
+// Indian ETFs trade on NSE under a ticker, so the list comes from NSE (https://www.nseindia.in/api/etf:
 // symbol and underlying index for every listed ETF). NSE does not serve a listing date to scripts (its
 // per-symbol endpoints refuse them), so dates are typed here for the funds where the symbol and the
 // launch are both certain, and every other ETF is listed without one, after the dated ones.
@@ -189,11 +189,11 @@ const NSE_ASSETS = [
   { cls: 'debt', asset: 'Long duration', re: /8-13|10 yr/i, no: /5 yr|hybrid|momentum/i },
 ];
 async function indiaEtfs() {
-  const j = await getJson('https://www.nseindia.com/api/etf');
-  if (!j?.data?.length) throw new Error('could not read the NSE ETF list (https://www.nseindia.com/api/etf)');
+  const j = await getJson('https://www.nseindia.in/api/etf');
+  if (!j?.data?.length) throw new Error('could not read the NSE ETF list (https://www.nseindia.in/api/etf)');
   const rows = j.data;
   console.log(`  ${rows.length} ETFs listed on NSE`);
-  const NSE_REPORT = 'https://www.nseindia.com/report-detail/eq_security';
+  const NSE_REPORT = 'https://www.nseindia.in/report-detail/eq_security';
   for (const a of NSE_ASSETS) {
     const hit = rows.filter((r) => (a.re.test(r.assets || '') && !(a.no && a.no.test(r.assets || ''))) || (a.also || []).includes(r.symbol));
     const insts = hit.map((r) => {
@@ -201,7 +201,7 @@ async function indiaEtfs() {
       return {
         id: `nse-${r.symbol.toLowerCase()}`, name: t ? t[0] : r.symbol, code: r.symbol, inception: t ? t[1] : null, dateSource: t ? t[2] : null,
         turnover: Number(r.trdVal) || 0, ccy: 'INR', returnType: 'Market price', how: 'nseEtf', kind: 'ETF',
-        links: [L('NSE historical price data', NSE_REPORT), L(`${r.symbol} on NSE`, `https://www.nseindia.com/get-quotes/equity?symbol=${r.symbol}`)],
+        links: [L('NSE historical price data', NSE_REPORT), L(`${r.symbol} on NSE`, `https://www.nseindia.in/get-quotes/equity?symbol=${r.symbol}`)],
       };
     });
     // Dated ones first, oldest first; the rest by what trades most, so an undated leaf still lists the liquid funds.
@@ -510,7 +510,7 @@ for (const f of FOREIGN) {
   node('equity', f.region, 'etf', 'india', f.asset).instruments.push({
     id: `nse-${f.sym.toLowerCase()}`, name: f.name, code: f.sym, inception: live?.first || null, dateSource: live ? 'amfi' : null,
     ccy: 'INR', returnType: 'Market price', how: 'nseEtf', kind: 'ETF',
-    links: [L('NSE historical price data', 'https://www.nseindia.com/report-detail/eq_security'), L(`${f.sym} on NSE`, `https://www.nseindia.com/get-quotes/equity?symbol=${f.sym}`)],
+    links: [L('NSE historical price data', 'https://www.nseindia.in/report-detail/eq_security'), L(`${f.sym} on NSE`, `https://www.nseindia.in/get-quotes/equity?symbol=${f.sym}`)],
   });
 }
 

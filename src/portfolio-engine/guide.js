@@ -90,9 +90,9 @@ export const HOW = {
   },
   nseEtf: {
     site: 'NSE',
-    page: 'https://www.nseindia.com/report-detail/eq_security',
+    page: 'https://www.nseindia.in/report-detail/eq_security',
     pageLabel: 'Security-wise Archives (Equities)',
-    terms: 'https://www.nseindia.com/nse-terms-of-use',
+    terms: 'https://www.nseindia.in/nse-terms-of-use',
     title: 'NSE: ETF price history',
     steps: ['Open Security-wise Archives (Equities).', 'Choose Security-wise price and volume data, then enter the ETF\'s symbol and the EQ series.', 'Set From and To at most 5 years apart (a longer range fetches nothing, with no error), so a long history is several downloads.', 'Download the file and import every part as it is.'],
     format: 'NSE\'s price and volume table, with a row per trading day. It is the exchange price, not NAV.',

@@ -1,7 +1,7 @@
 /*
   Xfina bookmarklet: NSE ETF price history (Security-wise Archives), made once and used again and again.
 
-  Runs on nseindia.com only, on the Security-wise Archives page, in the shared panel (core.js: modes, memory,
+  Runs on nseindia.in only, on the Security-wise Archives page, in the shared panel (core.js: modes, memory,
   windows, pacing, folder, states). For each ETF it does what a person does on that page: types the symbol and
   picks it, picks the EQ series, chooses Custom dates, presses GO and, once the table has shown, presses the page's
   own "Download (.csv)". The files are NSE's own, named by NSE (for example
@@ -38,7 +38,7 @@
   xfinaPanel({
     title: 'NSE ETFs',
     key: 'xfina.nseEtf.v1',
-    url: 'https://www.nseindia.com/report-detail/eq_security',
+    url: 'https://www.nseindia.in/report-detail/eq_security',
     page: 'Security-wise Archives (Equities)',
     ready: function () { return typeof $ === 'function' && $.fn && $.fn.datepicker && document.getElementById('hsa-symbol') && document.querySelector('.filterbtn'); },
     years: 5,

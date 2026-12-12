@@ -67,7 +67,7 @@ const BUILDERS = {
     return {
       site: 'NSE',
       ...open(HOW.nseEtf),
-      termsUrl: 'https://www.nseindia.com/nse-terms-of-use',
+      termsUrl: 'https://www.nseindia.in/nse-terms-of-use',
       label: 'Xfina · NSE ETFs',
       href: bookmarkletHref(withCore(nseEtf), { SYMBOLS: symbols }),
       indexes: etfs.map((i) => i.code),
