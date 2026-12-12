@@ -175,6 +175,13 @@ live as soon as it lands; the dates below are when it did.
 
 ### Fixed
 
+- `scripts/tidy-data.py` reads the range out of an MSCI filename, which it did
+  not before: MSCI's downloads were counted as stating no range at all, so a
+  month-old copy of an index sat beside the current one with nothing to say it
+  was spent. The frequency is part of the instrument here, because MSCI serves
+  daily figures only for the last four years -- a three-year daily file is not an
+  older copy of the full monthly one and must not be read as sitting inside it.
+
 - NSE has moved from `nseindia.com` to `nseindia.in`, and the old address now
   answers 301 to the new one. That broke the ETF bookmark outright rather than
   merely sending it the long way round: the panel compares the page's hostname

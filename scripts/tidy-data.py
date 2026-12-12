@@ -73,6 +73,12 @@ RANGES = [
     (re.compile(r'^(?P<a>\d{2}-\d{2}-\d{4})-TO-(?P<b>\d{2}-\d{2}-\d{4})-(?P<i>[A-Z0-9]+)-EQ-N', re.I), '%d-%m-%Y'),
     (re.compile(r'^(?P<i>.+?)_(?P<a>\d{4}-\d{2}-\d{2})_to_(?P<b>\d{4}-\d{2}-\d{2})', re.I), '%Y-%m-%d'),
     (re.compile(r'^EODHist_(?P<a>\d{8})-(?P<b>\d{8})_(?P<i>\S+?)\.', re.I), '%Y%m%d'),
+    # MSCI: "892400 - MSCI ACWI Index  - FULL - 1998-12-31 - 2026-12-11  - Monthly.xlsx".
+    # The frequency belongs in the instrument: MSCI only serves daily for the
+    # last four years, so a 3YR daily file is not an older copy of the full
+    # monthly one and must not be read as sitting inside it.
+    (re.compile(r'^(?P<code>\d+) - (?P<i>.+?)\s+- (?:FULL|\d+YR) - '
+                r'(?P<a>\d{4}-\d{2}-\d{2}) - (?P<b>\d{4}-\d{2}-\d{2})\s+- (?P<freq>\w+)', re.I), '%Y-%m-%d'),
 ]
 
 def declared(name):
@@ -90,6 +96,8 @@ def declared(name):
             # AMFI writes "<scheme> NAV_<from>_to_<to>": the NAV is the word
             # before the range, not part of the scheme's name.
             inst = re.sub(r'[\s_-]*NAV$', '', g.get('i', '').strip(), flags=re.I).strip(' -_')
+            if g.get('freq'):
+                inst = '%s %s' % (inst, g['freq'])
             return inst, (a, b)
     return None, None
 
