@@ -7,6 +7,22 @@ live as soon as it lands; the dates below are when it did.
 
 ### Added
 
+- Two scripts for the folder downloads are kept in, `scripts/tidy-data.py` and
+  `scripts/refresh-direct.py`. The bookmarklets ask for one folder per run, so a
+  run's files land flat in a folder named for the day, while the folder's own
+  README asks for one folder per publisher; the first puts them back that way and
+  can be run after every download, since it only moves files -- never deletes or
+  renames one, and a second run on a tidy folder moves nothing. It also writes
+  `sources.json`: what is held per dataset, the range it covers, and where it is
+  short, which is how a gap between files becomes visible at all.
+- Of the eleven publishers the Download stage offers, two serve their file at one
+  address, and `refresh-direct.py` fetches those without a browser. It reads the
+  addresses from `tree.json`, beside the fund each belongs to, rather than keeping
+  a second list to drift, and checks every answer before writing it: a publisher
+  behind a bot check answers with an HTML page and HTTP 200, which must never be
+  filed as a price history. iShares' own `.xls` is SpreadsheetML, so XML is
+  accepted and only HTML is turned away.
+
 - A series can be deleted from the Manage stage, every file of it at once: a
   Nifty 50 history is fifty-five files and an overnight rate index seventeen,
   and there was only one file at a time or everything at once before. It asks
