@@ -20,15 +20,17 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
-use xfina::models::{ParseRequest, PriceSeries, ValidationStatus};
+use xfina::models::{PriceSeries, ValidationStatus};
 
 pub mod checks;
 pub mod data;
+pub mod files;
 pub mod portfolio;
 
+use files::{ReadError, ReadOptions};
 use portfolio::model::RunRequest;
 use portfolio::SeriesSource;
 
@@ -56,58 +58,6 @@ impl SeriesSource for Store {
 // Reading a file
 // -----------------------------------------------------------------------------
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct ReadOptions {
-    filename: Option<String>,
-    modified_timestamp: Option<i64>,
-    /// Read as this `xfina` format instead of detecting one.
-    #[serde(rename = "as")]
-    as_format: Option<String>,
-}
-
-/// What one imported file turned out to be, in the terms Select Assets shows.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FileReport {
-    /// The handle a run refers to this series by.
-    id: String,
-    filename: Option<String>,
-    /// The `xfina` format id, e.g. `md-nse-indices`.
-    source: String,
-    /// The publisher, as `xfina` names it.
-    publisher: String,
-    /// The exchange symbol, ticker, index name or fund name in the file.
-    code: Option<String>,
-    name: Option<String>,
-    /// `index`, `etf`, `mutual_fund`, `listed_security`, `commodity_spot`.
-    kind: Option<String>,
-    /// ISO 4217, or absent. Several publishers quote more than one market and
-    /// print no currency at all (Tiingo, WSJ, Yahoo), and a guess here would be
-    /// a guess the caller could not see: the page infers one from the asset the
-    /// file matched and says that it did.
-    currency: Option<String>,
-    /// The column that is this series' value, and what it means.
-    headline: String,
-    basis: String,
-    /// `Total return` where the headline column includes income, `Price only`
-    /// where it does not.
-    ret: String,
-    frequency: String,
-    /// From the rows themselves, never from the filename.
-    from: Option<String>,
-    to: Option<String>,
-    rows: usize,
-    /// `ok`, `warn` or `err`, as the file's row in Select Assets colours it.
-    status: String,
-    /// `[level, sentence]`, the page's own shape.
-    checks: Vec<(String, String)>,
-}
-
-/// Reads one market data file: AMFI NAV history, an NSE index or security
-/// archive, MCX spot, an iShares or SPDR sheet, Tiingo, WSJ, MSCI, Nasdaq or
-/// Yahoo. Returns `{ error: { kind, message } }` rather than throwing, so the
-/// caller branches on `kind`.
 /// How a file reads: whether a run can use it, and everything worth saying
 /// about it.
 ///
@@ -269,76 +219,21 @@ fn describe_check(check: &xfina::models::validation::SummaryCheck) -> String {
     out
 }
 
+/// Reads one market data file and keeps the series, returning a handle to it
+/// along with what the file turned out to be. Returns `{ error: { kind, message } }`
+/// rather than throwing, so the caller branches on `kind`.
+///
+/// The reading is `files::read_series`, which knows nothing of WASM. All this
+/// adds is the session store and the handle that names what went into it.
 #[wasm_bindgen(js_name = readFile)]
 pub fn read_file(bytes: &[u8], options: JsValue) -> Result<JsValue, JsValue> {
     let options: ReadOptions = from_js(options)?;
-    let format = match options.as_format.as_deref() {
-        None => None,
-        Some(id) => Some(
-            xfina::detect::Format::from_id(id)
-                .ok_or_else(|| JsValue::from_str(&format!("Unknown format '{id}'")))?,
-        ),
-    };
-    let request = ParseRequest::new(bytes)
-        .with_filename(options.filename.as_deref())
-        .with_modified_timestamp(options.modified_timestamp)
-        .with_format(format);
 
-    let statement = match xfina::parse(request) {
-        Ok(statement) => statement,
-        Err(e) => {
-            return to_js(&serde_json::json!({
-                "error": { "kind": e.kind(), "message": e.to_string() }
-            }))
+    let (series, report) = match files::read_series(bytes, &options) {
+        Ok(read) => read,
+        Err(ReadError { kind, message }) => {
+            return to_js(&serde_json::json!({ "error": { "kind": kind, "message": message } }))
         }
-    };
-
-    let series = match statement.data.series() {
-        Some(series) => series.clone(),
-        None => {
-            return to_js(&serde_json::json!({ "error": {
-                "kind": "unsupported",
-                "message": format!(
-                    "{} is a {} statement, not price history. The Portfolio Engine reads published price, NAV and index history.",
-                    options.filename.clone().unwrap_or_else(|| "This file".into()),
-                    statement.institution(),
-                ),
-            } }));
-        }
-    };
-
-    let (status, checks) = assess(&series, &statement.validation);
-    let headline = data::value_field(&series);
-    let coverage = series.coverage();
-
-    let report = FileReport {
-        id: String::new(), // filled below, once the series is stored
-        filename: options.filename.clone(),
-        source: statement.format.id().to_string(),
-        publisher: statement.institution().to_string(),
-        code: series.code.clone(),
-        name: series.name.clone(),
-        kind: series
-            .kind
-            .and_then(|k| serde_json::to_value(k).ok())
-            .and_then(|v| v.as_str().map(|s| s.to_string())),
-        currency: series.currency.clone(),
-        headline: headline.as_str().to_string(),
-        basis: data::basis_of(headline).to_string(),
-        ret: if data::includes_income(headline) {
-            "Total return".to_string()
-        } else {
-            "Price only".to_string()
-        },
-        frequency: serde_json::to_value(series.frequency)
-            .ok()
-            .and_then(|v| v.as_str().map(|s| s.to_string()))
-            .unwrap_or_else(|| "irregular".into()),
-        from: coverage.first.map(|d| d.to_string()),
-        to: coverage.last.map(|d| d.to_string()),
-        rows: coverage.rows,
-        status: status.to_string(),
-        checks,
     };
 
     let id = STORE.with(|store| {
@@ -349,7 +244,7 @@ pub fn read_file(bytes: &[u8], options: JsValue) -> Result<JsValue, JsValue> {
         id
     });
 
-    to_js(&serde_json::json!(FileReport { id, ..report }))
+    to_js(&serde_json::json!(files::FileReport { id, ..report }))
 }
 
 /// Forgets one imported file.

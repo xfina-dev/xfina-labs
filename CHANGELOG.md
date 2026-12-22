@@ -7,6 +7,21 @@ live as soon as it lands; the dates below are when it did.
 
 ### Added
 
+- The engine from a terminal: `npm run cli`. `verify <dir>` reads every file in a directory
+  and says what each one turned out to be, which until now could only be had by importing
+  files into a browser one at a time. `run <request.json>` runs a backtest and prints the
+  figures, or the whole result as JSON with `--json`. On the real downloads that is 379 files
+  read in one command, and a fourteen-year two-asset backtest without opening a page.
+- It is the same engine, not a second one. Reading a file was buried inside the `readFile`
+  WebAssembly binding, so the only way to find out how a publisher's download is read was to
+  open a browser. That work is now `engine/src/files.rs::read_series`, which knows nothing of
+  WebAssembly, and the binding is a shim over it that adds only the session store and the
+  handle. The browser and the CLI read a file by calling one function and run a backtest by
+  calling one function, so a figure that differs between them is a bug, not a difference of
+  approach.
+- The CLI is behind a `cli` Cargo feature and `wasm-pack` builds only the library, so none of
+  it reaches the 1.2 MB module the page loads.
+
 - Drift as a figure, not only a chart. Two numbers now sit with the rebalancing results: the
   drift the portfolio typically carried, and the worst single month of it. A month's drift is
   half the sum of the distances from the target weights -- the share of the portfolio sitting
