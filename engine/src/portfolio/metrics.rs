@@ -333,9 +333,15 @@ mod drift_tests {
         let mut v = vec![1.0; 12];
         v.push(10_000.0);
         let (avg, max) = drift_of(&w, &v, &HALF);
-        let monthly_mean = 12.0 * 0.4 / 13.0;
-        assert!(avg < 0.01, "value-weighted: {avg}");
-        assert!(monthly_mean > 0.36, "a monthly mean would have said {monthly_mean}");
+        // Twelve months of 0.4 drift on a rupee each, and one of nothing on 10,000:
+        // (12 x 0.4 x 1) / (12 x 1 + 10,000) = 4.8 / 10,012.
+        let expected = 4.8 / 10_012.0;
+        assert!((avg - expected).abs() < 1e-15, "value-weighted: {avg} vs {expected}");
+        // A mean over the months would have been 12 x 0.4 / 13, which is 0.369: thirty times
+        // the figure, describing a portfolio almost all of whose money was on target.
+        let monthly_mean: f64 = 12.0 * 0.4 / 13.0;
+        assert!((monthly_mean - 4.8 / 13.0).abs() < 1e-15, "{monthly_mean}");
+        assert!(monthly_mean > 30.0 * avg, "{monthly_mean} against {avg}");
         // The worst month is still reported in full: the average is weighted, the maximum is not.
         assert!((max - 0.4).abs() < 1e-12, "{max}");
     }

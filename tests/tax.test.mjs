@@ -2,8 +2,9 @@
 //
 // The page works out the contributions itself, in `plan.js`, so it has its own copy of the
 // slabs. Two implementations of one law drift unless something holds them together, so both
-// read `tests/data/income-tax.json`: the engine's test writes it, this one checks the page
-// against it. Change a slab on one side only and one of the two fails.
+// read `tests/data/income-tax.json` and neither writes it: every figure in it was derived by
+// hand from the Act, with the working beside it. Change a slab on one side only and that side
+// fails against the table rather than both agreeing on the same mistake.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,11 +13,12 @@ import { incomeTax, taxClassOf, taxClassOfKey, TAX_CLASS_LABEL } from '../src/po
 
 const shared = JSON.parse(readFileSync(new URL('./data/income-tax.json', import.meta.url), 'utf8'));
 const LAKH = 100_000;
+const CRORE = 10_000_000;
 
-test('the page agrees with the engine on every shared salary', () => {
-  assert.ok(shared.rows.length >= 16, 'the shared figures should cover every edge');
-  for (const { salary, tax } of shared.rows) {
-    assert.ok(Math.abs(incomeTax(salary) - tax) < 0.01, `${salary} should pay ${tax}, paid ${incomeTax(salary)}`);
+test('the page agrees with the figures derived by hand', () => {
+  assert.ok(shared.rows.length >= 25, 'the table should still cover every edge');
+  for (const { salary, tax, working } of shared.rows) {
+    assert.ok(Math.abs(incomeTax(salary) - tax) < 0.01, `${salary} should pay ${tax}, paid ${incomeTax(salary)}\n  ${working}`);
   }
 });
 
@@ -26,11 +28,16 @@ test('a salary of 12.75 lakh pays nothing, and a rupee more does not cost 60,000
   assert.ok(incomeTax(12.9 * LAKH) <= 15_000 * 1.04 + 1);
 });
 
-test('tax rises with salary and never exceeds it', () => {
-  let last = -1;
-  for (let s = 0; s <= 60 * LAKH; s += 25_000) {
+// Both marginal reliefs exist to keep this true, and the step is 100 rupees so the sweep
+// lands inside every relief band rather than stepping over it. Before surcharge relief was
+// modelled this failed at 50,75,100, where 100 rupees more salary cost 1,12,354.
+test('tax rises with salary, never overtakes it, and never jumps', () => {
+  let last = 0;
+  for (let s = 0; s <= 2.6 * CRORE; s += 100) {
     const t = incomeTax(s);
-    assert.ok(t >= last, `tax fell at ${s}`);
+    assert.ok(t >= last - 1e-6, `tax fell at ${s}: ${last} then ${t}`);
+    // A rupee more costs at most a rupee and the cess on it. That is the whole of relief.
+    assert.ok(t - last <= 100 * 1.04 + 1e-6, `a 100-rupee rise cost ${t - last} at ${s}`);
     assert.ok(t < s || s === 0, `tax exceeded the salary at ${s}`);
     last = t;
   }

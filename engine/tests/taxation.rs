@@ -100,7 +100,9 @@ fn the_gold_wrapper_decides_the_holding_period() {
     let fund = gain_of_ten_lakh(18, "other");
     assert!((etf - 0.125 * 10.0 * LAKH).abs() < 1.0, "the ETF is long by now: {etf}");
     assert!((fund - SLAB * 10.0 * LAKH).abs() < 1.0, "the fund is not: {fund}");
-    assert!(fund > etf);
+    // The wrapper is worth the difference between the two rates on the whole gain: 31.2%
+    // against 12.5%, so 1,87,000 on a gain of ten lakh.
+    assert!((fund - etf - (SLAB - 0.125) * 10.0 * LAKH).abs() < 2.0, "{}", fund - etf);
 }
 
 /// Neither gold nor debt gets the 1.25 lakh exemption: it belongs to section 112A, which is
@@ -192,5 +194,8 @@ fn a_slab_rate_gain_follows_the_salary() {
 fn irish_gold_is_taxed_as_debt() {
     let ten_years = gain_of_ten_lakh(121, "debt");
     assert!((ten_years - SLAB * 10.0 * LAKH).abs() < 1.0, "{ten_years}");
-    assert!(ten_years > gain_of_ten_lakh(121, "gold-listed"));
+    // Ten years in, the ETF's gain is long-term at 12.5% and the ETP's is still ordinary
+    // income: the same metal, 1,87,000 apart on a gain of ten lakh.
+    let etf = gain_of_ten_lakh(121, "gold-listed");
+    assert!((ten_years - etf - (SLAB - 0.125) * 10.0 * LAKH).abs() < 2.0, "{}", ten_years - etf);
 }
