@@ -153,9 +153,26 @@ fn buy_and_hold_drifts_and_rebalancing_does_not() {
 
     let hold = sim::simulate(&input, &Strategy::Hold);
     let drift = hold.weights[months - 1][0] - 0.5;
-    // Monthly contributions dilute the drift (they go in at target), so three
-    // years of double growth leaves the fast asset a few points over, not ten.
-    assert!(drift > 0.05, "buy and hold should drift, got {drift}");
+    // The weight is arithmetic, not an impression. Nothing is ever sold, so each asset holds
+    // the units every month's 5,000 bought at that month's price, and the fast asset's price
+    // is 1.02^m against the slow one's flat 100. Recomputed here from the contributions
+    // alone, with no reference to what the simulation did.
+    let units = |monthly_return: f64| -> f64 {
+        (0..months).map(|m| 5_000.0 / (100.0 * (1.0_f64 + monthly_return).powi(m as i32))).sum()
+    };
+    let worth = |monthly_return: f64| {
+        units(monthly_return) * 100.0 * (1.0 + monthly_return).powi(months as i32)
+    };
+    let (fast_worth, slow_worth) = (worth(0.02), worth(0.0));
+    let expected = fast_worth / (fast_worth + slow_worth);
+    assert!(
+        (hold.weights[months - 1][0] - expected).abs() < 1e-12,
+        "the fast asset should be {expected} of the portfolio, not {}",
+        hold.weights[months - 1][0]
+    );
+    // Which is a few points over target, not ten: the monthly contributions go in at target
+    // and dilute the drift as fast as the growth makes it.
+    assert!(drift > 0.05, "and that is a drift of {drift}");
     assert!(hold.rebalances.is_empty());
 
     let threshold = sim::simulate(
@@ -345,7 +362,14 @@ fn a_fall_shows_up_as_a_drawdown_that_recovers() {
     // 0.81 back above 1 at 2% a month takes ten more months, and the run has
     // twelve left, so the episode closes inside it.
     assert_eq!(worst.recovered, Some(24), "it should recover in month 24");
-    assert!(result.vol > 0.0);
+    // Twenty-eight months of +2% and two of -10%, so the monthly returns take two values and
+    // the sample standard deviation of them is arithmetic. Annualised by root twelve.
+    let n = months as f64;
+    let mean = (28.0 * 0.02 + 2.0 * -0.10) / n;
+    let variance =
+        (28.0 * (0.02_f64 - mean).powi(2) + 2.0 * (-0.10_f64 - mean).powi(2)) / (n - 1.0);
+    let expected_vol = variance.sqrt() * 12.0_f64.sqrt();
+    assert!((result.vol - expected_vol).abs() < 1e-12, "vol {} vs {expected_vol}", result.vol);
 }
 
 /// A plan whose first contribution falls after the run's first year-end -- a

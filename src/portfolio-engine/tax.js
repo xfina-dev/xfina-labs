@@ -10,8 +10,7 @@
 // it. Change a slab here without changing it there and the Rust test fails, and the other way
 // round. The year is named in the Rust file, once, and it is FY 2026-27 under the new regime.
 //
-// What is deliberately not modelled is written down there too: the old regime, and marginal
-// relief at the surcharge thresholds.
+// What is deliberately not modelled is written down there too: the old regime.
 
 const LAKH = 100_000;
 const CRORE = 10_000_000;
@@ -53,14 +52,28 @@ const surchargeOn = (tax, taxable) => {
 };
 
 /// What a salary pays in income tax for one year.
+//
+// Two marginal reliefs, and they are different reliefs. At the rebate limit the tax is held
+// down to the income above 12 lakh. At each surcharge threshold tax plus surcharge may not
+// exceed what was payable at the threshold itself plus every rupee earned above it -- without
+// which a hundred rupees over the fifty-lakh line would cost 1,12,354, and over the two-crore
+// line 5,80,359. `tax.rs` carries the same two, and the shared figures pin them together.
 export function incomeTax(salaryYear) {
   const taxable = Math.max(0, (Number(salaryYear) || 0) - STANDARD_DEDUCTION);
   const base = slabTax(taxable);
-  // The rebate, then the marginal relief that stops the cliff just past the limit.
   const afterRebate = taxable <= REBATE_LIMIT
     ? Math.max(0, base - REBATE_CAP)
     : Math.min(base, taxable - REBATE_LIMIT);
-  return (afterRebate + surchargeOn(afterRebate, taxable)) * (1 + CESS);
+  const charged = afterRebate + surchargeOn(afterRebate, taxable);
+  // The highest threshold this income is over is the only one that can bite, and the list is
+  // highest first. What was payable at the threshold exactly is the slabs plus the surcharge
+  // band *below* this one -- at one crore that is the 10% band, because 15% needs more than a
+  // crore -- and the rebate cannot reach this far up.
+  const over = SURCHARGE.find(([at]) => taxable > at)?.[0];
+  const relieved = over === undefined
+    ? charged
+    : Math.min(charged, slabTax(over) + surchargeOn(slabTax(over), over) + (taxable - over));
+  return relieved * (1 + CESS);
 }
 
 /// The effective rate a salary pays, as a percentage, for showing beside the figure.

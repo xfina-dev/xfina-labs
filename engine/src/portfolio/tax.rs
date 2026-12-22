@@ -82,14 +82,21 @@ fn surcharge_on(tax: Rupees, taxable: Rupees) -> Rupees {
     0.0
 }
 
-/// What a salary pays in income tax for one year.
+/// Tax and surcharge on a taxable income, before cess: the slabs, the section 87A rebate, the
+/// surcharge, and the marginal relief that stops each of those thresholds being a cliff.
 ///
-/// Marginal relief is applied at the rebate threshold only. The surcharge thresholds have
-/// their own marginal relief in the Act; at the salaries this tool models it moves the answer
-/// by a few thousand rupees on a fifty-lakh salary, and modelling it would need the whole
-/// surcharge-relief computation, so it is left out and said so here.
-pub fn income_tax(salary_year: Rupees) -> Rupees {
-    let taxable = (salary_year - STANDARD_DEDUCTION).max(0.0);
+/// There are two reliefs here and they are different reliefs. At the rebate limit the Act
+/// holds the tax down to the income above 12 lakh, so a rupee more than the limit costs a
+/// rupee and not the whole 60,000 rebate. At each surcharge threshold it does the same thing
+/// one step up: tax plus surcharge may not exceed what was payable at the threshold itself
+/// plus every rupee earned above it.
+///
+/// The surcharge relief is not a rounding matter. Without it, a hundred rupees over the
+/// fifty-lakh line costs 1,12,354 in tax, because a 10% surcharge lands on the whole of a
+/// 10.8 lakh bill at once; over the two-crore line the step is 5,80,359. Those cliffs are not
+/// in the Act, and a backtest that climbed through one would show a salary rise making the
+/// investor poorer.
+fn tax_before_cess(taxable: Rupees) -> Rupees {
     let base = slab_tax(taxable);
     // The rebate, then the relief that stops the cliff just past the limit.
     let after_rebate = if taxable <= REBATE_LIMIT {
@@ -97,8 +104,26 @@ pub fn income_tax(salary_year: Rupees) -> Rupees {
     } else {
         base.min(taxable - REBATE_LIMIT)
     };
-    let with_surcharge = after_rebate + surcharge_on(after_rebate, taxable);
-    with_surcharge * (1.0 + CESS)
+    let charged = after_rebate + surcharge_on(after_rebate, taxable);
+    // The highest threshold this income is over, which is the only one that can bite: the
+    // list is highest first, so the first match is it.
+    match SURCHARGE.iter().find(|(over, _)| taxable > *over) {
+        Some((over, _)) => {
+            // What was payable at the threshold exactly. The rebate cannot reach this far --
+            // every threshold is well above 12 lakh -- so the slabs and the surcharge band
+            // below this one are the whole of it. At 50 lakh that is no surcharge at all; at
+            // one crore it is the 10% band, because the 15% one needs *more* than a crore.
+            let at_threshold = slab_tax(*over) + surcharge_on(slab_tax(*over), *over);
+            charged.min(at_threshold + (taxable - over))
+        }
+        None => charged,
+    }
+}
+
+/// What a salary pays in income tax for one year.
+pub fn income_tax(salary_year: Rupees) -> Rupees {
+    let taxable = (salary_year - STANDARD_DEDUCTION).max(0.0);
+    tax_before_cess(taxable) * (1.0 + CESS)
 }
 
 /// The rate one more rupee of ordinary income would be taxed at, cess included.
@@ -107,15 +132,29 @@ pub fn income_tax(salary_year: Rupees) -> Rupees {
 /// holding. It is read off the slab the salary already reaches, so a year where the plan says
 /// the salary was 9 lakh taxes such a gain at 10% and not at 30%.
 ///
-/// Measured, not looked up: the slab is one thing, but inside the rebate band an extra rupee
-/// is free and just past it marginal relief taxes it at 100%, and only a difference shows
-/// that. A rupee is too small for `f64` against a crore, so a hundred is used and divided out.
+/// Measured, not looked up: the slab is one thing, but inside a relief band an extra rupee is
+/// taxed in full and inside the rebate band it is free, and only a difference shows that.
+///
+/// The step is a hundred rupees because the thing being measured is a step function, not
+/// because `f64` cannot manage a rupee: measured against this very function, a one-rupee step
+/// is good to 5e-10 at a one-crore salary and only loses its last useful digit past a hundred
+/// crore. What a hundred buys is distance from the band edges, where a one-rupee difference
+/// would read whichever side of an edge it happened to land on.
+///
+/// The answer is clamped to [0, 1]. Inside a relief band the true figure is 1.04 -- a rupee of
+/// tax and the cess on it -- and this is used as the rate on a short-term gain, which is not a
+/// thing to charge more than its whole self for.
 pub fn marginal_rate(salary_year: Rupees) -> f64 {
     const STEP: Rupees = 100.0;
     ((income_tax(salary_year + STEP) - income_tax(salary_year)) / STEP).clamp(0.0, 1.0)
 }
 
 // --- Capital gains ----------------------------------------------------------------------
+
+/// Long-term gain exempt each financial year under section 112A, across every holding taxed
+/// under it. It belongs to the taxpayer's year, not to any one holding, which is why the
+/// ledger in `sim.rs` resets to this figure and not to whichever asset happened to sell first.
+pub const SECTION_112A_EXEMPTION: Rupees = 1.25 * LAKH;
 
 /// How one kind of holding is taxed when it is sold.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -141,7 +180,7 @@ const EQUITY_IN: Treatment = Treatment {
     long_after: Some(12),
     ltcg_pct: 12.5,
     stcg_pct: Some(20.0),
-    annual_exemption: 1.25 * LAKH,
+    annual_exemption: SECTION_112A_EXEMPTION,
     label: "Indian equity: long after 12 months at 12.5% over ₹1.25 lakh a year, else 20%",
 };
 
@@ -220,46 +259,95 @@ pub fn labels(classes: &[Option<String>]) -> Vec<&'static str> {
 mod tests {
     use super::*;
 
-    /// The page has its own copy of this arithmetic, in `src/portfolio-engine/tax.js`, because
-    /// the Plan Investments step shows what goes in each month before any run happens. Two
-    /// implementations of one law drift unless something holds them together, so this writes
-    /// the answers to a file the page's own tests read:
+    /// Every salary in `tests/data/income-tax.json`, against the figure derived by hand for
+    /// it there.
     ///
-    ///     UPDATE_EXPECTED=1 cargo test --manifest-path engine/Cargo.toml income_tax
+    /// That file is **not** generated from this function. Each row carries the working that
+    /// produced it -- the deduction, each slab, the rebate or the relief, the surcharge and
+    /// the cess -- so a reader can check a figure with a pencil. It used to be written by
+    /// running this code, which proved only that the code agreed with itself; what it proves
+    /// now is that the code agrees with the Act.
     ///
-    /// Change a slab on either side without changing the other and one of the two fails.
+    /// The page has its own copy of the same arithmetic, in `src/portfolio-engine/tax.js`,
+    /// because the Plan Investments step shows what goes in each month before any run happens.
+    /// `tests/tax.test.mjs` reads the same file, so the two implementations are pinned to one
+    /// hand-checked table rather than to each other.
     #[test]
-    fn income_tax_matches_the_shared_figures() {
-        // Chosen to land on every edge that matters: nothing, the rebate limit either side,
-        // each slab, and the surcharge thresholds.
-        let salaries: Vec<f64> = vec![
-            0.0, 3.0 * LAKH, 7.0 * LAKH, 12.0 * LAKH, 12.75 * LAKH, 12.80 * LAKH, 13.0 * LAKH,
-            15.0 * LAKH, 18.0 * LAKH, 22.0 * LAKH, 25.0 * LAKH, 30.0 * LAKH, 45.0 * LAKH,
-            55.0 * LAKH, 1.2 * CRORE, 2.5 * CRORE,
-        ];
+    fn income_tax_matches_the_figures_derived_by_hand() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/data/income-tax.json");
-        let rows: Vec<serde_json::Value> = salaries
-            .iter()
-            .map(|s| {
-                serde_json::json!({ "salary": s, "tax": (income_tax(*s) * 100.0).round() / 100.0 })
-            })
-            .collect();
-        let mine = serde_json::json!({
-            "note": "FY 2026-27, new regime. Generated by engine/src/portfolio/tax.rs; read by \
-                     that test and by tests/tax.test.mjs, so the page and the engine cannot \
-                     drift apart on what a salary pays. Regenerate with UPDATE_EXPECTED=1.",
-            "rows": rows,
-        });
-        if std::env::var("UPDATE_EXPECTED").is_ok() {
-            std::fs::write(path, format!("{}\n", serde_json::to_string_pretty(&mine).unwrap()))
-                .expect("writing the shared figures");
-            return;
-        }
         let held: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(path).expect("tests/data/income-tax.json"),
         )
         .expect("valid JSON");
-        assert_eq!(held["rows"], mine["rows"], "the shared figures and this file disagree");
+        let rows = held["rows"].as_array().expect("rows");
+        assert!(rows.len() >= 25, "the table should still cover every edge: {}", rows.len());
+        for row in rows {
+            let salary = row["salary"].as_f64().expect("salary");
+            let expected = row["tax"].as_f64().expect("tax");
+            let working = row["working"].as_str().unwrap_or("");
+            let got = income_tax(salary);
+            // A hundredth of a rupee. The figures are exact decimals in the hand working and
+            // the arithmetic here is a handful of f64 multiplications on them, so anything
+            // looser would be hiding something rather than allowing for it.
+            assert!(
+                (got - expected).abs() < 0.01,
+                "a salary of {salary} should pay {expected} and paid {got}\n  {working}"
+            );
+        }
+    }
+
+    /// Rising salary, rising tax, and never more tax than salary.
+    ///
+    /// Both reliefs exist to keep this true. Swept in hundred-rupee steps through every
+    /// threshold: the rebate limit and all three surcharge lines. Before surcharge relief was
+    /// modelled this failed at 50,75,100, where a hundred rupees more salary cost 1,12,354.
+    #[test]
+    fn tax_never_falls_behind_a_rising_salary_and_never_overtakes_it() {
+        let mut last = 0.0;
+        let mut salary = 0.0;
+        while salary <= 2.6 * CRORE {
+            let tax = income_tax(salary);
+            assert!(tax >= last - 1e-6, "tax fell at a salary of {salary}: {last} then {tax}");
+            // A rupee more never costs more than a rupee and the cess on it, which is what
+            // the two reliefs guarantee between them. Cess rides on the relieved figure, so
+            // the ceiling is 1.04 a rupee and not 1.
+            let ceiling = 100.0 * (1.0 + CESS);
+            assert!(tax - last <= ceiling + 1e-6, "a 100-rupee rise cost {} at {salary}", tax - last);
+            assert!(tax < salary || salary == 0.0, "tax overtook the salary at {salary}");
+            last = tax;
+            salary += 100.0;
+        }
+    }
+
+    /// The top marginal rate, which is what the relief bands have to come back down to.
+    ///
+    /// Above every threshold an extra rupee pays 30%, the surcharge on it, and cess on both.
+    #[test]
+    fn the_top_rate_is_the_slab_the_surcharge_and_the_cess() {
+        for (salary, surcharge) in [(45.0 * LAKH, 0.0), (60.0 * LAKH, 0.10), (1.5 * CRORE, 0.15), (3.0 * CRORE, 0.25)] {
+            let expected = 0.30 * (1.0 + surcharge) * (1.0 + CESS);
+            let got = marginal_rate(salary);
+            assert!((got - expected).abs() < 1e-9, "at {salary}: {got} vs {expected}");
+        }
+    }
+
+    /// Inside a relief band every extra rupee is taken, and that is the Act, not a bug: the
+    /// relief is holding the bill flat at what the threshold charged, so the taxpayer keeps
+    /// nothing of the rise until the surcharge has been earned out.
+    ///
+    /// The rate there is really 1.04 -- a rupee of tax and the cess on it -- and `marginal_rate`
+    /// clamps it to 1. That clamp is deliberate: the figure is used as the rate on a
+    /// short-term gain, and a rate above 100% is not a thing to charge one. It costs at most
+    /// 4% of a gain realised in a year the salary sat inside a relief band, which is the
+    /// narrowest case in the table.
+    #[test]
+    fn a_relief_band_taxes_the_next_rupee_in_full() {
+        // Just past the 50 lakh line, and just past the rebate limit.
+        assert_eq!(marginal_rate(50.0 * LAKH + 76_000.0), 1.0);
+        assert_eq!(marginal_rate(12.80 * LAKH), 1.0);
+        // Unclamped it is the cess over again: 104 of tax for 100 of salary.
+        let step = income_tax(12.80 * LAKH + 100.0) - income_tax(12.80 * LAKH);
+        assert!((step - 104.0).abs() < 1e-6, "{step}");
     }
 
     /// The published worked example: 12.75 lakh of salary pays nothing, because the standard
@@ -267,7 +355,9 @@ mod tests {
     #[test]
     fn twelve_seventy_five_pays_nothing() {
         assert_eq!(income_tax(12.75 * LAKH), 0.0);
-        assert!(income_tax(12.76 * LAKH) > 0.0);
+        // And a thousand more pays on the thousand, not on the slabs: taxable 12,01,000, so
+        // relief holds the tax to the 1,000 over the limit, and cess makes it 1,040.
+        assert!((income_tax(12.76 * LAKH) - 1_040.0).abs() < 1e-6, "{}", income_tax(12.76 * LAKH));
     }
 
     /// And a rupee over the limit does not cost the whole rebate: marginal relief holds the
@@ -275,11 +365,13 @@ mod tests {
     /// not there.
     #[test]
     fn there_is_no_cliff_at_the_rebate_limit() {
+        // Taxable 12,15,000: slab tax 60,000 + 15,000 at 15% = 62,250, which relief holds
+        // down to the 15,000 over the limit. 15,000 x 1.04 = 15,600, to the rupee.
         let just_over = income_tax(12.90 * LAKH);
-        // 15,000 over the limit, so at most 15,000 of tax, plus cess.
-        assert!(just_over <= 15_000.0 * (1.0 + CESS) + 1.0, "{just_over}");
-        // Without relief the slab tax alone would be over 60,000.
-        assert!(slab_tax(12.15 * LAKH) > 60_000.0);
+        assert!((just_over - 15_600.0).abs() < 1e-6, "{just_over}");
+        // Without relief it would have been 62,250 x 1.04 = 64,740 -- the cliff, four times
+        // over, for 15,000 of extra salary.
+        assert!((slab_tax(12.15 * LAKH) - 62_250.0).abs() < 1e-6);
     }
 
     #[test]
@@ -297,10 +389,21 @@ mod tests {
 
     #[test]
     fn the_surcharge_starts_at_fifty_lakh() {
+        // Taxable 49,25,000, which is under the line: 3,00,000 to 24L, then 25,25,000 at 30%
+        // = 7,57,500, total 10,57,500. x 1.04 = 10,99,800.
         let under = income_tax(50.0 * LAKH);
-        let over = income_tax(50.0 * LAKH + 2.0 * LAKH);
-        // Two lakh more salary, but the surcharge makes the step far bigger than 30% of it.
-        assert!(over - under > 0.30 * 2.0 * LAKH * (1.0 + CESS));
+        assert!((under - 1_099_800.0).abs() < 1e-6, "{under}");
+        // Taxable 51,25,000, which is over it and inside the relief band: the slab tax is
+        // 11,17,500 and a 10% surcharge would make 12,29,250, but relief caps it at what 50L
+        // paid plus the 1,25,000 above the line, so 12,05,000. x 1.04 = 12,53,200.
+        let over = income_tax(52.0 * LAKH);
+        assert!((over - 1_253_200.0).abs() < 1e-6, "{over}");
+        // The two lakh of extra salary between them is taxed in two pieces: the 75,000 that
+        // takes taxable income up to 50 lakh pays the top slab, and the 1,25,000 above the
+        // line is taken in full by relief. 75,000 x 0.30 + 1,25,000 = 1,47,500, and cess on
+        // all of it makes 1,53,400.
+        let step = 75_000.0 * 0.30 + 1.25 * LAKH;
+        assert!((over - under - step * (1.0 + CESS)).abs() < 1e-6, "{}", over - under);
     }
 
     #[test]

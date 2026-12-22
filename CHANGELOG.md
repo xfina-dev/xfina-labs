@@ -282,6 +282,64 @@ live as soon as it lands; the dates below are when it did.
 
 ### Fixed
 
+- Marginal relief at the surcharge thresholds, in `engine/src/portfolio/tax.rs` and its twin
+  `src/portfolio-engine/tax.js`. The surcharge was applied without it, so a hundred rupees of
+  extra salary at the fifty-lakh line cost 1,12,354 in tax, at the one-crore line 1,34,196 and
+  at the two-crore line 5,80,359. The tax a plan paid therefore fell and rose with the salary
+  rather than only rising, and a backtest whose salary climbed through a threshold showed a
+  rise in pay leaving the investor worse off. The Act caps tax plus surcharge at what was
+  payable at the threshold itself plus every rupee earned above it, which is what both files
+  now do. No figure outside a relief band moves.
+- The section 112A exemption is the taxpayer's year, not the holding's. The ledger reset the
+  year's 1.25 lakh to whatever the sale that happened to open the financial year was entitled
+  to, so a run that sold debt in April -- where the allowance is nil -- lost the allowance for
+  every equity gain it realised in the eleven months after. The same two sales in the other
+  order paid 15,625 less on identical prices.
+- Tax no longer depends on the order the assets were listed in. The carried losses and the
+  exemption are each consumed by whichever gain reaches them first, and gains were charged
+  asset by asset in request order: reversing the assets of one run turned 1,26,228 of exit tax
+  into nothing, because the loss on a falling holding arrived after the gains it should have
+  sheltered. A month's sales and the notional sale at the end are each one instant, so both are
+  now charged losses first, then gains dearest rate first, and within a rate the gains with no
+  claim on the exemption before those with one.
+- A portfolio sitting exactly on its targets no longer reports trades it did not make. An
+  overweight is the difference of two nearly-equal numbers the size of the whole portfolio, so
+  on target it comes out as an ulp of that value rather than zero -- and every strategy tested
+  it against zero. A ten-crore-a-month plan over prices that never moved reported two calendar
+  rebalances and sold four ten-millionths of a rupee: nothing in money, but two phantom rows in
+  the transactions table, two months in the rebalance list and a trade count of 2 where the
+  answer is 0.
+
+### Changed
+
+- `tests/data/income-tax.json` is derived by hand instead of being generated. It held whatever
+  `income_tax()` produced, written by running the code the file was supposed to check, which
+  proved only that the engine and the page agreed with each other -- both could have been
+  wrong together, and at the surcharge thresholds they were. Every row is now worked out from
+  the Act with the arithmetic beside it, so a figure can be checked with a pencil, and the test
+  reads the file instead of writing it. Nine rows were added at the edges an off-by-one hides:
+  the rebate limit and a rupee past it, and each surcharge threshold exactly, a hundred rupees
+  past, inside the relief band and past where relief stops biting.
+- Invariants over generated runs, in `engine/tests/invariants.rs`: a few thousand runs across
+  asset counts, allocations, strategies and price paths -- including a series that only falls,
+  one that never moves and one that doubles and halves back -- checking what must hold for all
+  of them. The weights add up, the value is the units times the price rebuilt from the
+  transactions alone, no unit appears or vanishes, drift stays in [0, 1], no year gives away
+  more exemption than it has, no sale is taxed more than its gain, a strategy that made no
+  trades paid no tax, and the order of the assets changes nothing. The last of those is what
+  found two of the fixes above.
+- The metrics against closed forms, in `engine/tests/closed_forms.rs`: a series compounding at
+  a constant 10% a year gives a CAGR of exactly 10% whatever the contribution plan; a flat
+  series earns, risks and owes nothing; a single lumpsum has one cash flow, so its XIRR and its
+  CAGR are the same number; volatility is the standard deviation worked out by hand, which pins
+  the `n - 1` divisor and the annualisation by root twelve. These catch the sign errors and
+  annualisation mistakes that a recorded figure never will.
+- Assertions that could state an exact figure now do, rather than checking a direction. The
+  drift a buy-and-hold run ends at is recomputed from the contributions and the prices; the
+  volatility of a known path is its standard deviation; real returns are asserted as the
+  nominal ones deflated rather than merely smaller; and the tax at each edge of the slabs is
+  the figure, not an inequality.
+
 - `scripts/tidy-data.py` reads the range out of an MSCI filename, which it did
   not before: MSCI's downloads were counted as stating no range at all, so a
   month-old copy of an index sat beside the current one with nothing to say it

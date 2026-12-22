@@ -6,7 +6,7 @@
 //! `xfingine` and will move there (see `mod.rs`).
 
 use crate::portfolio::model::{Band, Episode, Strategy, Txn};
-use crate::portfolio::tax::Treatment;
+use crate::portfolio::tax::{self, Treatment};
 
 /// A purchase, kept until its units are sold: FIFO, and with the month it was
 /// bought in so a sale knows whether the gain is long or short term.
@@ -86,8 +86,15 @@ impl TaxLedger {
     fn charge(&mut self, year: i32, gain: f64, long: bool, t: &Treatment, marginal: f64) -> f64 {
         if year != self.year {
             // Losses survive the year end; the exemption does not.
+            //
+            // It resets to the statutory figure and not to `t.annual_exemption`, because the
+            // exemption is the taxpayer's for the year rather than the holding's. Taking it
+            // from the treatment meant the first sale of a year decided it for every later
+            // one: a run that happened to sell debt in April, where the exemption is nil, set
+            // the year's allowance to zero and then taxed its equity gains in full. The same
+            // two sales in the other order paid 15,625 less on identical prices.
             self.year = year;
-            self.exemption_left = t.annual_exemption;
+            self.exemption_left = tax::SECTION_112A_EXEMPTION;
         }
         if gain < 0.0 {
             if long {
@@ -124,6 +131,98 @@ impl TaxLedger {
         };
         taxable * rate
     }
+}
+
+/// The smallest share of a portfolio worth calling a trade.
+///
+/// An overweight is `targets[k] * total - held[k]`, the difference of two nearly-equal numbers
+/// at the scale of the whole portfolio, so a portfolio sitting exactly on its targets does not
+/// report an overweight of zero. It reports an ulp of its own value. Against `> 0.0` that is a
+/// sale: a 10-crore-a-month plan over prices that never moved reported two calendar rebalances
+/// and sold four ten-millionths of a rupee, which is nothing in money and two phantom rows in
+/// the transactions table, two in the rebalance months and a trade count of 2 where the right
+/// answer is 0.
+///
+/// A share of the portfolio rather than a number of rupees, because the quantity being tested
+/// is itself a share of it: at 1e-12 this is six orders of magnitude above the ulp that caused
+/// the phantom and six below a rupee on a portfolio of a crore. It is not a tolerance on the
+/// arithmetic -- the arithmetic is right to an ulp -- but the threshold below which an
+/// overweight is noise rather than a position.
+const DUST: f64 = 1e-12;
+
+/// One gain or loss realised by a sale, waiting to be charged.
+#[derive(Debug, Clone, Copy)]
+struct Realised {
+    gain: f64,
+    long: bool,
+    /// Which asset's treatment it is taxed under.
+    asset: usize,
+}
+
+/// Charges everything realised in one moment, and reports the tax.
+///
+/// The order matters and it is not the order the assets were listed in. Three things in the
+/// ledger are consumed by whichever charge reaches them first -- the carried short-term loss,
+/// the carried long-term one, and the year's section 112A exemption -- so charging asset by
+/// asset meant the answer depended on how the request happened to be ordered. Reversing the
+/// four assets of a run could turn 1,26,228 of exit tax into nothing, because the loss on the
+/// falling holding arrived after the gains it should have sheltered rather than before them.
+///
+/// Nothing in the Act turns on the order of a list, so two rules settle it:
+///
+///   - Losses first. Everything here happened at the same instant, so there is no chronology
+///     to appeal to, and a return filed for the year would net the two.
+///   - Then the gains, dearest rate first, and within one rate the gains that cannot use the
+///     section 112A exemption before the ones that can. That is the set-off a taxpayer would
+///     choose: the carried loss is spent against the dearest gain, and it is kept away from
+///     the only gains the exemption could have covered instead, so neither relief is wasted
+///     on a gain the other would have cleared.
+///
+/// The second half of that rule is what makes the total independent of the order, and it is
+/// not obvious. Two long gains at 12.5%, one of them Indian equity and one held abroad, are
+/// not interchangeable: only the Indian one may draw on the exemption, so letting the foreign
+/// one take the carried loss first leaves the exemption with something to cover. With a
+/// carried short-term loss of 100, an exemption of 125, a 50 equity gain and a 200 foreign
+/// one, charging the equity first pays 18,750 and charging the foreign first pays 12,500 --
+/// the same two sales either way. Once gains are grouped by rate *and* by whether they can
+/// use the exemption, the members of a group really are interchangeable, because they share
+/// both reliefs at one rate and any split of them adds to the same figure.
+///
+/// Within the run this is a month's sales; at the end it is the notional sale of everything
+/// left. Both are one instant, and both are charged the same way.
+fn charge_batch(
+    ledger: &mut TaxLedger,
+    year: i32,
+    realised: &mut [Realised],
+    input: &SimInput<'_>,
+    marginal: f64,
+) -> f64 {
+    let rate_of = |r: &Realised| -> f64 {
+        let t = &input.treatments[r.asset];
+        if r.long {
+            t.ltcg_pct / 100.0
+        } else {
+            t.stcg_pct.map(|p| p / 100.0).unwrap_or(marginal)
+        }
+    };
+    // Losses (a negative gain) sort first; then the gains by descending rate, and inside one
+    // rate those with no claim on the exemption before those with one.
+    let exempt_eligible = |r: &Realised| r.long && input.treatments[r.asset].annual_exemption > 0.0;
+    realised.sort_by(|a, b| {
+        let key = |r: &Realised| (r.gain >= 0.0, exempt_eligible(r));
+        let (a_gain, a_exempt) = key(a);
+        let (b_gain, b_exempt) = key(b);
+        a_gain
+            .cmp(&b_gain)
+            // Dearest first, so the comparison is the other way round.
+            .then_with(|| rate_of(b).partial_cmp(&rate_of(a)).unwrap_or(std::cmp::Ordering::Equal))
+            .then(a_exempt.cmp(&b_exempt))
+    });
+    let mut tax = 0.0;
+    for r in realised.iter() {
+        tax += ledger.charge(year, r.gain, r.long, &input.treatments[r.asset], marginal);
+    }
+    tax
 }
 
 /// Runs one strategy over the whole period.
@@ -279,15 +378,22 @@ pub fn simulate(input: &SimInput<'_>, strategy: &Strategy) -> SimOut {
     let last = input.months.saturating_sub(1);
     let mut exit_ledger = ledger.clone();
     let exit_year = financial_year(input, last);
-    let mut exit_tax = 0.0;
+    let mut exit_realised: Vec<Realised> = Vec::new();
     for (k, held) in lots.iter().enumerate() {
         let price = input.mark[k].get(last).copied().unwrap_or(0.0);
         let t = &input.treatments[k];
         for lot in held {
             let gain = (price - lot.cost) * lot.units;
-            exit_tax += exit_ledger.charge(exit_year, gain, is_long(last - lot.month, t), t, input.marginal[last]);
+            exit_realised.push(Realised { gain, long: is_long(last - lot.month, t), asset: k });
         }
     }
+    let exit_tax = charge_batch(
+        &mut exit_ledger,
+        exit_year,
+        &mut exit_realised,
+        input,
+        input.marginal[last],
+    );
 
     // Turnover: what was sold over the run against the portfolio's average
     // value, as a share a year.
@@ -420,7 +526,7 @@ fn rebalance_plan(
                 return None;
             }
             let sell: Vec<f64> = (0..n).map(over).collect();
-            if sell.iter().sum::<f64>() <= 0.0 {
+            if sell.iter().sum::<f64>() <= total * DUST {
                 return None;
             }
             Some(RebalancePlan {
@@ -447,7 +553,7 @@ fn rebalance_plan(
                 return None;
             }
             let sell: Vec<f64> = (0..n).map(over).collect();
-            if sell.iter().sum::<f64>() <= 0.0 {
+            if sell.iter().sum::<f64>() <= total * DUST {
                 return None;
             }
             Some(RebalancePlan {
@@ -481,7 +587,7 @@ fn rebalance_plan(
             *perpetual_left -= 1;
             let to_sell = excess * total;
             let over_total: f64 = (0..n).map(over).sum();
-            if over_total <= 0.0 || to_sell <= 0.0 {
+            if over_total <= total * DUST || to_sell <= total * DUST {
                 return None;
             }
             let sell: Vec<f64> = (0..n)
@@ -569,7 +675,10 @@ fn sell(
     );
     let year = financial_year(input, m);
     let mut proceeds = 0.0;
-    let mut tax = 0.0;
+    // Gathered as the lots are walked and charged together below: every sale in this month
+    // happens at the same instant, so the order the assets were listed in must not decide
+    // which of them a carried loss or the year's exemption falls to.
+    let mut realised: Vec<Realised> = Vec::new();
     for (k, amount) in plan.iter().enumerate() {
         if *amount <= 0.0 {
             continue;
@@ -596,7 +705,7 @@ fn sell(
             // A loss counts too: it is carried and set against a later gain, which a run that
             // sells into a fall would otherwise be taxed as though it never had.
             let gain = (price - lot.cost) * take;
-            tax += ledger.charge(year, gain, is_long(m - lot.month, t), t, input.marginal[m]);
+            realised.push(Realised { gain, long: is_long(m - lot.month, t), asset: k });
             raised += take * price;
             to_sell -= take;
             units[k] -= take;
@@ -623,6 +732,7 @@ fn sell(
             });
         }
     }
+    let tax = charge_batch(ledger, year, &mut realised, input, input.marginal[m]);
     (proceeds, tax)
 }
 
@@ -660,7 +770,6 @@ pub fn episodes(dd: &[f64]) -> Vec<Episode> {
 #[cfg(test)]
 mod ledger_tests {
     use super::*;
-    use crate::portfolio::tax;
 
     const LAKH: f64 = 100_000.0;
     const SLAB: f64 = 0.312;
@@ -722,6 +831,96 @@ mod ledger_tests {
         long_loss.charge(0, -2.0 * LAKH, true, &t, SLAB);
         let unsheltered = long_loss.charge(0, 2.0 * LAKH, false, &t, SLAB);
         assert!((unsheltered - 0.20 * 2.0 * LAKH).abs() < 1.0, "but not the other way: {unsheltered}");
+    }
+
+    /// The year's exemption belongs to the taxpayer and not to whichever holding sold first.
+    ///
+    /// Regression: the ledger reset `exemption_left` to the treatment of the sale that
+    /// happened to open the year. A run that sold debt in April -- where the allowance is nil
+    /// -- set the year's allowance to zero, and the equity gains it realised in the months
+    /// after were then taxed in full. The same two sales in the other order paid 15,625 less
+    /// on identical prices, which is 12.5% of the 1.25 lakh that went missing.
+    #[test]
+    fn a_debt_sale_does_not_spend_the_equity_exemption() {
+        let debt = tax::treatment(Some("debt"));
+        let equity = equity();
+
+        let mut debt_first = TaxLedger::new();
+        debt_first.charge(0, 1.0 * LAKH, false, &debt, SLAB);
+        let after_debt = debt_first.charge(0, 3.0 * LAKH, true, &equity, SLAB);
+
+        let mut equity_only = TaxLedger::new();
+        let alone = equity_only.charge(0, 3.0 * LAKH, true, &equity, SLAB);
+
+        assert!((after_debt - alone).abs() < 1e-9, "{after_debt} vs {alone}");
+        // 3 lakh less the 1.25 lakh exemption, at 12.5%.
+        assert!((alone - 0.125 * 1.75 * LAKH).abs() < 1.0, "{alone}");
+    }
+
+    /// Two statements that must hold for any sequence of sales at all, checked over generated
+    /// ones rather than over the handful a person would think to write down:
+    ///
+    ///   - No financial year gives away more than the 1.25 lakh section 112A allows.
+    ///   - No sale is charged more tax than the gain on it. At the top of the table that is
+    ///     31.2% of the gain; inside a surcharge relief band the marginal rate is 1, so the
+    ///     whole gain is taken and the bound is met exactly rather than with room to spare.
+    #[test]
+    fn no_year_gives_away_more_exemption_than_it_has_and_no_gain_is_overtaxed() {
+        let classes = ["equity-in", "other", "debt", "gold-listed"];
+        let rates = [0.0, 0.052, 0.104, 0.312, 0.3588, 1.0];
+        // A plain counter, mixed by a multiply: enough to walk the combinations without
+        // pulling in a generator for four small choices.
+        let mut seed = 0x1234_5678_u64;
+        let mut next = move |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % n
+        };
+        for _ in 0..4000 {
+            let mut ledger = TaxLedger::new();
+            let mut year = 0i32;
+            let mut given_this_year = 0.0;
+            let mut left = ledger.exemption_left;
+            for _ in 0..(3 + next(20)) {
+                if next(6) == 0 {
+                    year += 1;
+                    given_this_year = 0.0;
+                }
+                let t = tax::treatment(Some(classes[next(classes.len() as u64) as usize]));
+                let marginal = rates[next(rates.len() as u64) as usize];
+                let long = next(2) == 0;
+                // Gains and losses over five orders of magnitude, so a crore-scale sale meets
+                // a thousand-rupee one.
+                let size = 10.0_f64.powi(3 + next(6) as i32);
+                let gain = if next(4) == 0 { -size } else { size };
+
+                let before = ledger.exemption_left;
+                let tax = ledger.charge(year, gain, long, &t, marginal);
+                // A year turning over refills the allowance; inside a year it only falls.
+                if ledger.year == year && before <= ledger.exemption_left && gain > 0.0 {
+                    // The year turned over on this charge: start the tally again.
+                    given_this_year = 0.0;
+                    left = ledger.exemption_left;
+                }
+                assert!(
+                    ledger.exemption_left <= tax::SECTION_112A_EXEMPTION + 1e-9,
+                    "a year started with {} of exemption",
+                    ledger.exemption_left
+                );
+                if ledger.exemption_left < left {
+                    given_this_year += left - ledger.exemption_left;
+                }
+                left = ledger.exemption_left;
+                assert!(
+                    given_this_year <= tax::SECTION_112A_EXEMPTION + 1e-9,
+                    "a year gave away {given_this_year} of exemption"
+                );
+                assert!(tax >= 0.0 && tax.is_finite(), "tax of {tax} on a gain of {gain}");
+                assert!(
+                    tax <= gain.max(0.0) + 1e-9,
+                    "tax of {tax} on a gain of {gain} at {marginal}"
+                );
+            }
+        }
     }
 
     /// Debt has no exemption and no long-term rate, so a gain pays the slab rate flat -- and

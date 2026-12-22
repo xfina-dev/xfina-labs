@@ -238,8 +238,13 @@ fn a_cpi_series_sets_the_runs_inflation() {
     // The first month's rupee is worth 1.01^11 of the last month's.
     assert!((out.to_today[0] - 1.01_f64.powi(11)).abs() < 1e-9);
     assert!((out.to_today[11] - 1.0).abs() < 1e-12);
-    // Real figures sit below nominal ones once inflation is in them.
+    // Real figures are the nominal ones deflated, which is a division and not a subtraction:
+    // (1 + nominal) / (1 + inflation) - 1, to the last digit the figures carry.
     let r = &out.results[0];
+    let deflate = |nominal: f64| (1.0 + nominal) / (1.0 + out.inflation) - 1.0;
+    assert!((r.twr_real - deflate(r.twr)).abs() < 1e-12, "{} vs {}", r.twr_real, deflate(r.twr));
+    assert!((r.xirr_real - deflate(r.xirr)).abs() < 1e-12, "{} vs {}", r.xirr_real, deflate(r.xirr));
+    // Which, with inflation positive, puts them below the nominal ones.
     assert!(r.twr_real < r.twr);
     assert!(r.xirr_real < r.xirr);
 }
