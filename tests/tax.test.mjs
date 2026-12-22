@@ -43,9 +43,12 @@ test('a missing or junk salary pays nothing rather than NaN', () => {
 });
 
 // Gold is read before region, because its period is the listed one wherever it is listed.
-test('a gold ETF is twelve months wherever it is listed, and a gold fund is not', () => {
-  for (const region of ['india', 'us', 'global']) {
-    assert.equal(taxClassOf({ cls: 'gold', region, vehicle: 'etf' }), 'gold-listed', region);
+test('an Indian gold ETF is twelve months; gold held abroad is not, and nor is a gold fund', () => {
+  assert.equal(taxClassOf({ cls: 'gold', region: 'india', vehicle: 'etf' }), 'gold-listed');
+  // Being abroad is read before being listed: a US gold trust takes twenty-four months like
+  // anything else held abroad, whatever an Indian gold ETF does.
+  for (const region of ['us', 'global']) {
+    assert.equal(taxClassOf({ cls: 'gold', region, vehicle: 'etf' }), 'other', region);
   }
   // The MCX spot index stands in for an ETF and follows it.
   assert.equal(taxClassOf({ cls: 'gold', region: 'india', vehicle: 'index' }), 'gold-listed');
@@ -58,8 +61,10 @@ test('a gold ETF is twelve months wherever it is listed, and a gold fund is not'
 // changes the answer, so it is read before the vehicle.
 test('Irish gold is taxed as debt, whatever its vehicle says', () => {
   assert.equal(taxClassOf({ cls: 'gold', region: 'global', vehicle: 'etf', listing: 'irish' }), 'debt');
-  assert.notEqual(taxClassOf({ cls: 'gold', region: 'global', vehicle: 'etf', listing: 'us' }), 'debt');
-  assert.notEqual(taxClassOf({ cls: 'gold', region: 'global', vehicle: 'etf', listing: 'switzerland' }), 'debt');
+  // The listing beats the region, which is why it is read first: the Swiss and Canadian ones
+  // sit in the same region and are Other, not Debt.
+  assert.equal(taxClassOf({ cls: 'gold', region: 'global', vehicle: 'etf', listing: 'switzerland' }), 'other');
+  assert.equal(taxClassOf({ cls: 'gold', region: 'global', vehicle: 'etf', listing: 'canada' }), 'other');
 });
 
 // Region is read before class for everything that is not gold.
@@ -76,9 +81,11 @@ test('the key form reads the region and class out of the asset key', () => {
   assert.equal(taxClassOfKey('india|equity|Nifty 50', 'ETF'), 'equity-in');
   assert.equal(taxClassOfKey('us|debt|Long duration', 'ETF'), 'other');
   assert.equal(taxClassOfKey('global|gold|Gold', 'ETF', 'irish'), 'debt');
-  assert.equal(taxClassOfKey('global|gold|Gold', 'ETF', 'us'), 'gold-listed');
-  // An unmatched series knows no listing; gold then reads as listed, which all but two are.
-  assert.equal(taxClassOfKey('global|gold|Gold', 'ETF', undefined), 'gold-listed');
+  assert.equal(taxClassOfKey('global|gold|Gold', 'ETF', 'us'), 'other');
+  assert.equal(taxClassOfKey('india|gold|Gold', 'ETF', undefined), 'gold-listed');
+  // An unmatched series knows no listing, so an Irish one reads as Other rather than Debt:
+  // twenty-four months instead of none, which is the forgiving way round to be wrong.
+  assert.equal(taxClassOfKey('global|gold|Gold', 'ETF', undefined), 'other');
 });
 
 test('every class the deriver can return has something to say in the panel', () => {
@@ -107,5 +114,5 @@ test('all 121 catalogue instruments fall into the three rates', () => {
     n += node.instruments.length;
   }
   assert.equal(n, 121, 'the catalogue changed size: check the split still reads right');
-  assert.deepEqual(counts, { 'equity-in': 40, other: 49, debt: 22, 'gold-listed': 10 });
+  assert.deepEqual(counts, { 'equity-in': 40, other: 55, debt: 22, 'gold-listed': 4 });
 });

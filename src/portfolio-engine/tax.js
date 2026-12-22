@@ -69,42 +69,44 @@ export const effectiveRate = (salaryYear) =>
 
 // --- Which tax class a holding is in ----------------------------------------------------
 
-// Three rates, and one period that is not where you would guess.
+// Three rates, and one holding that takes its period from one and its rate from another.
 //
 //   Equity      12.5% after twelve months, the first 1.25 lakh of the year exempt, 20% short
 //   Other       12.5% after twenty-four months, no exemption, the slab rate while short
 //   Debt        never long-term: every gain is ordinary income, at the slab rate
 //
-// Gold sits across them, which is why it is read first:
+// Read in this order, and the order is the whole of it:
 //
-//   A gold ETF is listed, so twelve months -- wherever it is listed. It is not equity, so it
-//   gets neither the exemption nor equity's 20%: a short gain is ordinary income. The MCX
-//   spot index stands in for one and follows it.
-//   An Irish gold ETP is an ETC, which is a debt security and not a fund at all, however much
-//   metal sits behind it. So it is taxed as debt, at the slab rate.
-//   A gold fund of funds is not listed, so it is Other: twenty-four months.
+//   An Irish gold ETP first, because it is the one place a listing overrides everything else.
+//   It is an ETC: a debt security, not a fund, however much metal stands behind it. So Debt,
+//   and it never turns long-term at all.
+//   Then region. Anything held abroad is Other, whatever it holds -- a US treasury ETF, a US
+//   gold trust, an Indian feeder fund investing in the Nasdaq. None of them is an equity-
+//   oriented Indian fund, and being abroad is what the law reads first.
+//   Then, at home, a listed gold ETF: twelve months, because it is listed, but not equity, so
+//   neither the exemption nor equity's 20% -- a short gain is ordinary income. The MCX spot
+//   index stands in for one and follows it. An Indian gold fund of funds is not listed, so it
+//   stays Other at twenty-four months.
+//   Then Indian debt, and what is left is Indian equity.
 //
-// After gold, region decides: anything held abroad is Other, whatever it holds. That is what
-// keeps a US treasury ETF out of the debt bucket and an Indian feeder fund investing in the
-// Nasdaq out of the equity one -- neither is an equity-oriented Indian fund, and being abroad
-// is what the law reads.
+// So gold is not one answer but three, and which one depends on where it is held and in what:
+// twelve months here, twenty-four abroad, and never for the Irish notes.
 //
 // The keys are the engine's, and `tax.rs` holds what each one means.
 export function taxClassOf({ cls, region, vehicle, listing }) {
-  if (cls === 'gold') {
-    if (listing === 'irish') return 'debt';
-    // The catalogue's own word is `mf`; the Series screen's badge for the same thing is `MF`.
-    return String(vehicle).toLowerCase() === 'mf' ? 'other' : 'gold-listed';
-  }
+  if (cls === 'gold' && listing === 'irish') return 'debt';
   if (region && region !== 'india') return 'other';
+  // The catalogue's own word is `mf`; the Series screen's badge for the same thing is `MF`.
+  if (cls === 'gold') return String(vehicle).toLowerCase() === 'mf' ? 'other' : 'gold-listed';
   if (cls === 'debt') return 'debt';
   return 'equity-in';
 }
 
 /// The same, from the catalogue's own key for an asset (`india|gold|Gold`), the type badge its
 /// series carries, and where the instrument behind it is listed. This is the form the Series
-/// screen has to hand. An unmatched series knows no listing, and a gold one then reads as
-/// listed, which is what all but two of the catalogue's gold ETFs are.
+/// screen has to hand. An unmatched series knows no listing, so an Irish gold note reads as
+/// Other rather than Debt: twenty-four months instead of none, which is the forgiving way
+/// round to be wrong.
 export function taxClassOfKey(assetKey, vehicle, listing) {
   const [region, cls] = String(assetKey ?? '').split('|');
   return taxClassOf({ cls, region, vehicle, listing });
@@ -114,7 +116,7 @@ export function taxClassOfKey(assetKey, vehicle, listing) {
 // same sentences, because the panel has to say what the run did and the run reads that file.
 export const TAX_CLASS_LABEL = {
   'equity-in': 'Indian equity: long after 12 months at 12.5% over ₹1.25 lakh a year, else 20%',
-  'gold-listed': 'Listed gold: long after 12 months at 12.5%, else at your slab rate',
+  'gold-listed': 'Indian gold ETF: long after 12 months at 12.5%, else at your slab rate',
   other: 'Everything else: long after 24 months at 12.5%, else at your slab rate',
   debt: 'Debt, Irish gold ETCs included: never long-term, every gain at your slab rate',
 };

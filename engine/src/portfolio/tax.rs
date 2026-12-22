@@ -145,8 +145,8 @@ const EQUITY_IN: Treatment = Treatment {
     label: "Indian equity: long after 12 months at 12.5% over ₹1.25 lakh a year, else 20%",
 };
 
-/// Everything that is neither Indian equity nor debt: anything held abroad, whatever it holds,
-/// and an Indian gold fund of funds. Not equity-oriented and not listed here, so two years,
+/// Everything that is neither Indian equity nor debt: anything held abroad, whatever it holds
+/// -- gold included -- and an Indian gold fund of funds. Not equity-oriented and not listed here, so two years,
 /// and a short-term gain is ordinary income.
 ///
 /// This is what keeps a US treasury ETF out of the debt bucket and an Indian feeder fund
@@ -172,9 +172,13 @@ const DEBT: Treatment = Treatment {
     label: "Debt: never long-term, every gain at your slab rate",
 };
 
-/// A gold ETF, wherever it is listed, and the MCX spot price index that stands in for one.
-/// Listed, so twelve months -- but not equity, so neither the exemption nor equity's 20%: a
-/// short-term gain is ordinary income. The Irish ones are not here; they are `DEBT`.
+/// An Indian gold ETF, and the MCX spot price index that stands in for one. Listed here, so
+/// twelve months -- but not equity, so neither the exemption nor equity's 20%: a short-term
+/// gain is ordinary income.
+///
+/// Gold held abroad is not this. It is `OTHER`, at twenty-four months, because being abroad is
+/// read before being listed: a US gold trust is a foreign security first and gold second. And
+/// the Irish notes are `DEBT`. Three answers for one metal, and the wrapper decides which.
 const GOLD_LISTED: Treatment = Treatment {
     long_after: Some(12),
     ltcg_pct: 12.5,
