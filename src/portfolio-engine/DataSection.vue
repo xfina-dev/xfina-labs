@@ -5,6 +5,7 @@ import {
 import { tone } from './tone.js';
 import { CLASSES, REGIONS, nodes } from './guide.js';
 import { regionsWithAssets } from './catalogue.js';
+import { taxClassOfKey } from './tax.js';
 import { DATA, REFERENCE, refreshPublished } from './reference.js';
 import { reactive, computed, onMounted, watchEffect, toRef } from 'vue';
 import { selection, ui, picks } from './store.js';
@@ -116,7 +117,10 @@ watchEffect(() => {
     const s = chosen(a);
     return provided
       ? { tab: x.title, asset: a.name, series: s.name, type: s.type, id: s.id, path: s.path }
-      : { tab: x.title, asset: a.name, series: s.name, type: s.type, files: fileIdsOf(s), ccy: s.ccy };
+      // `taxClass` is how a sale of this holding is taxed, from where the asset is and what
+      // the file turned out to be. Settled here, where the catalogue's key is to hand, rather
+      // than guessed from a name in the engine.
+      : { tab: x.title, asset: a.name, series: s.name, type: s.type, files: fileIdsOf(s), ccy: s.ccy, taxClass: taxClassOfKey(a.key, s.type) };
   }));
   selection.series = chosenIn(false);
   selection.reference = chosenIn(true);

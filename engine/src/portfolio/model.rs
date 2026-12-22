@@ -29,12 +29,6 @@ pub struct RunRequest {
     /// A consumer price index, as `(date, level)` pairs, for the Real unit.
     #[serde(default)]
     pub cpi: Vec<(String, f64)>,
-    /// Long-term capital gains, a percentage of the gain.
-    #[serde(default = "default_ltcg")]
-    pub ltcg_rate: f64,
-    /// Short-term capital gains, for a lot sold inside a year.
-    #[serde(default = "default_stcg")]
-    pub stcg_rate: f64,
     /// The risk-free rate Sharpe and Sortino are measured over, a percentage a
     /// year. A flat assumption, like the plan's income tax: a repo-rate history
     /// is a dataset this run does not have.
@@ -46,12 +40,6 @@ pub struct RunRequest {
     pub inflation: f64,
 }
 
-fn default_ltcg() -> f64 {
-    12.5
-}
-fn default_stcg() -> f64 {
-    20.0
-}
 fn default_risk_free() -> f64 {
     6.5
 }
@@ -85,6 +73,12 @@ pub struct AssetRequest {
     /// ISO 4217. Anything but `INR` is converted with `fx`.
     #[serde(default)]
     pub currency: Option<String>,
+    /// How a sale of this holding is taxed: `equity-in`, `foreign`, `debt`,
+    /// `gold-listed` or `gold-fund`, as `src/portfolio-engine/taxClass.js` decides from the
+    /// catalogue's class, region and vehicle. A run saved before this existed sends none, and
+    /// is taxed as Indian equity -- see `tax::treatment`.
+    #[serde(default)]
+    pub tax_class: Option<String>,
 }
 
 /// The investment plan, field for field as `plan.js` holds it, so the page and

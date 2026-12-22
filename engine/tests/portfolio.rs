@@ -10,6 +10,7 @@ use xfina_labs_engine::data::{Daily, InvestDay, Monthly};
 use xfina_labs_engine::portfolio::metrics::{self, Context};
 use xfina_labs_engine::portfolio::model::Strategy;
 use xfina_labs_engine::portfolio::sim::{self, SimInput};
+use xfina_labs_engine::portfolio::tax::{self, Treatment};
 
 /// A daily series growing by a fixed rate each month, priced on the 1st and the
 /// 28th of every month so both the investment day and the month's end have a
@@ -47,6 +48,18 @@ fn context<'a>(contribution: &'a [f64], invested: &'a [f64], to_today: &'a [f64]
     }
 }
 
+/// Every asset Indian equity, which is what these cases are about: they test the simulation,
+/// not the tax table, and that is the treatment a run without a class falls back to anyway.
+fn equity_each(n: usize) -> Vec<Treatment> {
+    vec![tax::treatment(Some("equity-in")); n]
+}
+
+/// A salary in the top band all through, so a gain taxed "at your slab rate" pays 31.2%.
+/// Flat on purpose: a case checking drift should not also be checking the slabs.
+fn top_band(months: usize) -> Vec<f64> {
+    vec![0.30 * 1.04; months]
+}
+
 #[test]
 fn one_asset_one_lumpsum_compounds_exactly() {
     let months = 12;
@@ -65,6 +78,8 @@ fn one_asset_one_lumpsum_compounds_exactly() {
 
     let buy = vec![g.buy.clone()];
     let mark = vec![g.mark.clone()];
+    let treatments = equity_each(targets.len());
+    let marginal = top_band(months);
     let input = SimInput {
         buy: &buy,
         mark: &mark,
@@ -74,8 +89,8 @@ fn one_asset_one_lumpsum_compounds_exactly() {
         contribution: &contribution,
         months,
         start_month_of_year: 1,
-        ltcg_rate: 12.5,
-        stcg_rate: 20.0,
+        treatments: &treatments,
+        marginal: &marginal,
     };
     let out = sim::simulate(&input, &Strategy::Hold);
     // Bought on the 1st at 100, marked on the 28th of each month: twelve
@@ -115,6 +130,8 @@ fn buy_and_hold_drifts_and_rebalancing_does_not() {
     let contribution = vec![10_000.0; months];
     let buy = vec![fast.buy.clone(), slow.buy.clone()];
     let mark = vec![fast.mark.clone(), slow.mark.clone()];
+    let treatments = equity_each(targets.len());
+    let marginal = top_band(months);
     let input = SimInput {
         buy: &buy,
         mark: &mark,
@@ -124,8 +141,8 @@ fn buy_and_hold_drifts_and_rebalancing_does_not() {
         contribution: &contribution,
         months,
         start_month_of_year: 1,
-        ltcg_rate: 12.5,
-        stcg_rate: 20.0,
+        treatments: &treatments,
+        marginal: &marginal,
     };
 
     let hold = sim::simulate(&input, &Strategy::Hold);
@@ -149,9 +166,13 @@ fn buy_and_hold_drifts_and_rebalancing_does_not() {
         "rebalancing should hold the weight closer to target: {held} vs {drift}"
     );
     assert!(!threshold.rebalances.is_empty(), "it should have traded");
-    assert!(
-        threshold.taxes_paid > 0.0,
-        "selling a gain realises tax: {}",
+    // It sold at a gain, but a small one: the contributions here are 10,000 a month, so the
+    // whole realised gain fits inside the 1.25 lakh a year that long-term equity gains go
+    // untaxed up to. Paying nothing is the right answer, and the case below is the one that
+    // checks tax is charged once the gain outgrows the exemption.
+    assert_eq!(
+        threshold.taxes_paid, 0.0,
+        "a gain inside the year's exemption pays nothing: {}",
         threshold.taxes_paid
     );
     // Every sale is a sale of the overweight asset.
@@ -172,6 +193,8 @@ fn perpetual_steers_new_money_to_the_underweight() {
     let contribution = vec![50_000.0; months];
     let buy = vec![fast.buy.clone(), slow.buy.clone()];
     let mark = vec![fast.mark.clone(), slow.mark.clone()];
+    let treatments = equity_each(targets.len());
+    let marginal = top_band(months);
     let input = SimInput {
         buy: &buy,
         mark: &mark,
@@ -181,8 +204,8 @@ fn perpetual_steers_new_money_to_the_underweight() {
         contribution: &contribution,
         months,
         start_month_of_year: 1,
-        ltcg_rate: 12.5,
-        stcg_rate: 20.0,
+        treatments: &treatments,
+        marginal: &marginal,
     };
     let out = sim::simulate(
         &input,
@@ -223,6 +246,8 @@ fn calendar_trades_only_in_its_month() {
     let contribution = vec![10_000.0; months];
     let buy = vec![fast.buy.clone(), slow.buy.clone()];
     let mark = vec![fast.mark.clone(), slow.mark.clone()];
+    let treatments = equity_each(targets.len());
+    let marginal = top_band(months);
     let input = SimInput {
         buy: &buy,
         mark: &mark,
@@ -232,8 +257,8 @@ fn calendar_trades_only_in_its_month() {
         contribution: &contribution,
         months,
         start_month_of_year: 1,
-        ltcg_rate: 12.5,
-        stcg_rate: 20.0,
+        treatments: &treatments,
+        marginal: &marginal,
     };
     let out = sim::simulate(
         &input,
@@ -282,6 +307,8 @@ fn a_fall_shows_up_as_a_drawdown_that_recovers() {
         .collect();
     let buy = vec![g.buy.clone()];
     let mark = vec![g.mark.clone()];
+    let treatments = equity_each(targets.len());
+    let marginal = top_band(months);
     let input = SimInput {
         buy: &buy,
         mark: &mark,
@@ -291,8 +318,8 @@ fn a_fall_shows_up_as_a_drawdown_that_recovers() {
         contribution: &contribution,
         months,
         start_month_of_year: 1,
-        ltcg_rate: 12.5,
-        stcg_rate: 20.0,
+        treatments: &treatments,
+        marginal: &marginal,
     };
     let out = sim::simulate(&input, &Strategy::Hold);
     let to_today = vec![1.0; months];
@@ -343,8 +370,8 @@ fn months_before_the_first_contribution_hold_nothing() {
             contribution: &contribution,
             months,
             start_month_of_year: 1,
-            ltcg_rate: 12.5,
-            stcg_rate: 20.0,
+            treatments: &equity_each(targets.len()),
+            marginal: &top_band(months),
         },
         &Strategy::Hold,
     );
@@ -398,7 +425,9 @@ fn an_own_band_moves_only_its_own_asset() {
     };
 
     let run = |range_own: BTreeMap<String, Band>| {
-        let input = SimInput {
+        let treatments = equity_each(targets.len());
+    let marginal = top_band(months);
+    let input = SimInput {
             buy: &[a.buy.clone(), b.buy.clone()],
             mark: &[a.mark.clone(), b.mark.clone()],
             names: &names,
@@ -407,8 +436,8 @@ fn an_own_band_moves_only_its_own_asset() {
             contribution: &contribution,
             months,
             start_month_of_year: 1,
-            ltcg_rate: 12.5,
-            stcg_rate: 20.0,
+            treatments: &treatments,
+            marginal: &marginal,
         };
         sim::simulate(
             &input,

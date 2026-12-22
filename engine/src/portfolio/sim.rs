@@ -6,6 +6,7 @@
 //! `xfingine` and will move there (see `mod.rs`).
 
 use crate::portfolio::model::{Band, Episode, Strategy, Txn};
+use crate::portfolio::tax::Treatment;
 
 /// A purchase, kept until its units are sold: FIFO, and with the month it was
 /// bought in so a sale knows whether the gain is long or short term.
@@ -42,8 +43,87 @@ pub struct SimInput<'a> {
     pub contribution: &'a [f64],
     pub months: usize,
     pub start_month_of_year: u32,
-    pub ltcg_rate: f64,
-    pub stcg_rate: f64,
+    /// How each asset is taxed when it is sold, in the same order as `names`.
+    pub treatments: &'a [Treatment],
+    /// The rate an extra rupee of ordinary income attracts in each month, from the plan's
+    /// salary that year. What a short-term gain on debt or a foreign holding is taxed at.
+    pub marginal: &'a [f64],
+}
+
+/// Which financial year a month falls in. India's runs April to March, so April is where a
+/// year turns: the 1.25 lakh exemption starts again and carried losses meet a new year of
+/// gains. Counted, not dated, since the sim has no clock -- only the calendar month the run
+/// started in.
+fn financial_year(input: &SimInput<'_>, m: usize) -> i32 {
+    (input.start_month_of_year as i32 - 1 + m as i32 - 3).div_euclid(12)
+}
+
+/// A year's tax position, carried through the run.
+///
+/// Tax is charged sale by sale as the proceeds are reinvested, not settled once at the end of
+/// the year, because the proceeds go back to work the same month. So a loss in March cannot
+/// refund tax a sale paid the previous April -- it is carried forward instead, where a filing
+/// would have netted the two inside the year. Over a long run the difference is small and in
+/// the cautious direction; it is the one place this is not the arithmetic a return would show.
+#[derive(Debug, Clone)]
+pub struct TaxLedger {
+    year: i32,
+    /// Section 112A's exemption still unspent this year.
+    exemption_left: f64,
+    /// Losses carried forward. A short-term loss can be set against either kind of gain; a
+    /// long-term loss only against a long-term one.
+    short_loss: f64,
+    long_loss: f64,
+}
+
+impl TaxLedger {
+    fn new() -> TaxLedger {
+        TaxLedger { year: i32::MIN, exemption_left: 0.0, short_loss: 0.0, long_loss: 0.0 }
+    }
+
+    /// Tax on one lot's gain, and the ledger moved on. A negative gain is a loss: it pays
+    /// nothing and is carried.
+    fn charge(&mut self, year: i32, gain: f64, long: bool, t: &Treatment, marginal: f64) -> f64 {
+        if year != self.year {
+            // Losses survive the year end; the exemption does not.
+            self.year = year;
+            self.exemption_left = t.annual_exemption;
+        }
+        if gain < 0.0 {
+            if long {
+                self.long_loss += -gain;
+            } else {
+                self.short_loss += -gain;
+            }
+            return 0.0;
+        }
+        let mut taxable = gain;
+        if long {
+            let used = self.long_loss.min(taxable);
+            self.long_loss -= used;
+            taxable -= used;
+        }
+        let used = self.short_loss.min(taxable);
+        self.short_loss -= used;
+        taxable -= used;
+        if long && t.annual_exemption > 0.0 {
+            // The exemption is the year's, shared across everything taxed under 112A, so it
+            // is held on the ledger and not per asset.
+            let used = self.exemption_left.min(taxable);
+            self.exemption_left -= used;
+            taxable -= used;
+        }
+        if taxable <= 0.0 {
+            return 0.0;
+        }
+        let rate = if long {
+            t.ltcg_pct / 100.0
+        } else {
+            // No short-term rate of its own means the slab rate: it is ordinary income.
+            t.stcg_pct.map(|p| p / 100.0).unwrap_or(marginal)
+        };
+        taxable * rate
+    }
 }
 
 /// Runs one strategy over the whole period.
@@ -60,6 +140,7 @@ pub fn simulate(input: &SimInput<'_>, strategy: &Strategy) -> SimOut {
     let mut sold_by_month = vec![0.0; input.months];
     let mut transactions = Vec::new();
     let mut taxes_paid = 0.0;
+    let mut ledger = TaxLedger::new();
     let mut trades = 0usize;
     let mut rebalances = Vec::new();
     let mut total_sold = 0.0;
@@ -139,6 +220,7 @@ pub fn simulate(input: &SimInput<'_>, strategy: &Strategy) -> SimOut {
                     &mut transactions,
                     &plan.note,
                     strategy,
+                    &mut ledger,
                 );
                 if proceeds > 0.0 {
                     trades += plan.sell.iter().filter(|x| **x > 0.0).count();
@@ -191,16 +273,19 @@ pub fn simulate(input: &SimInput<'_>, strategy: &Strategy) -> SimOut {
         );
     }
 
-    // What selling the lot of it at the end would cost.
+    // What selling the lot of it at the end would cost. On a copy of the ledger, so the
+    // year's unused exemption and any carried loss count against it -- it is one more sale in
+    // that year, not a fresh taxpayer -- without the notional sale changing the run itself.
     let last = input.months.saturating_sub(1);
+    let mut exit_ledger = ledger.clone();
+    let exit_year = financial_year(input, last);
     let mut exit_tax = 0.0;
     for (k, held) in lots.iter().enumerate() {
         let price = input.mark[k].get(last).copied().unwrap_or(0.0);
+        let t = &input.treatments[k];
         for lot in held {
             let gain = (price - lot.cost) * lot.units;
-            if gain > 0.0 {
-                exit_tax += gain * rate_for(last - lot.month, input) / 100.0;
-            }
+            exit_tax += exit_ledger.charge(exit_year, gain, is_long(last - lot.month, t), t, input.marginal[last]);
         }
     }
 
@@ -231,12 +316,10 @@ pub fn simulate(input: &SimInput<'_>, strategy: &Strategy) -> SimOut {
     }
 }
 
-fn rate_for(months_held: usize, input: &SimInput<'_>) -> f64 {
-    if months_held >= 12 {
-        input.ltcg_rate
-    } else {
-        input.stcg_rate
-    }
+/// Whether a lot held this long is long-term for this kind of holding. Debt bought under the
+/// current rules never is, whatever the holding period, so `None` answers false always.
+fn is_long(months_held: usize, t: &Treatment) -> bool {
+    t.long_after.is_some_and(|needed| months_held >= needed)
 }
 
 fn buy_note(strategy: &Strategy, target: f64) -> String {
@@ -478,11 +561,13 @@ fn sell(
     transactions: &mut Vec<Txn>,
     note: &str,
     strategy: &Strategy,
+    ledger: &mut TaxLedger,
 ) -> (f64, f64) {
     let ltcg_only = matches!(
         strategy,
         Strategy::Perpetual { ltcg_only, .. } if ltcg_only == "Yes"
     );
+    let year = financial_year(input, m);
     let mut proceeds = 0.0;
     let mut tax = 0.0;
     for (k, amount) in plan.iter().enumerate() {
@@ -494,21 +579,24 @@ fn sell(
         if to_sell <= 0.0 {
             continue;
         }
+        let t = &input.treatments[k];
         let mut raised = 0.0;
         let mut index = 0;
         while to_sell > 1e-12 && index < lots[k].len() {
             let lot = lots[k][index];
-            // With "sell LTCG lots only" on, a lot younger than a year is left
-            // alone: the point of the setting is to not pay short-term rates.
-            if ltcg_only && m - lot.month < 12 {
+            // With "sell LTCG lots only" on, a lot that is not yet long-term is left alone:
+            // the point of the setting is to not pay short-term rates. How long that takes is
+            // the holding's own -- two years for a foreign one, and debt never gets there, so
+            // debt is simply not sold while the setting is on.
+            if ltcg_only && !is_long(m - lot.month, t) {
                 index += 1;
                 continue;
             }
             let take = to_sell.min(lot.units);
+            // A loss counts too: it is carried and set against a later gain, which a run that
+            // sells into a fall would otherwise be taxed as though it never had.
             let gain = (price - lot.cost) * take;
-            if gain > 0.0 {
-                tax += gain * rate_for(m - lot.month, input) / 100.0;
-            }
+            tax += ledger.charge(year, gain, is_long(m - lot.month, t), t, input.marginal[m]);
             raised += take * price;
             to_sell -= take;
             units[k] -= take;
@@ -567,4 +655,83 @@ pub fn episodes(dd: &[f64]) -> Vec<Episode> {
     out.sort_by(|a, b| a.depth.partial_cmp(&b.depth).unwrap_or(std::cmp::Ordering::Equal));
     out.truncate(3);
     out
+}
+
+#[cfg(test)]
+mod ledger_tests {
+    use super::*;
+    use crate::portfolio::tax;
+
+    const LAKH: f64 = 100_000.0;
+    const SLAB: f64 = 0.312;
+
+    fn equity() -> Treatment {
+        tax::treatment(Some("equity-in"))
+    }
+
+    /// The exemption belongs to the financial year, not to the run: a second year of gains
+    /// gets its own 1.25 lakh. Two gains of 2 lakh in the same year pay on 2.75 lakh between
+    /// them; split across a year end they pay on 1.5 lakh.
+    #[test]
+    fn the_exemption_starts_again_each_year() {
+        let t = equity();
+        let mut same = TaxLedger::new();
+        let a = same.charge(0, 2.0 * LAKH, true, &t, SLAB) + same.charge(0, 2.0 * LAKH, true, &t, SLAB);
+        assert!((a - 0.125 * 2.75 * LAKH).abs() < 1.0, "{a}");
+
+        let mut split = TaxLedger::new();
+        let b = split.charge(0, 2.0 * LAKH, true, &t, SLAB) + split.charge(1, 2.0 * LAKH, true, &t, SLAB);
+        assert!((b - 0.125 * 1.5 * LAKH).abs() < 1.0, "{b}");
+        assert!(b < a);
+    }
+
+    /// A loss pays nothing and is not forgotten: it comes off the next gain. Without this a
+    /// strategy that sells into a fall is taxed as though the fall never happened.
+    #[test]
+    fn a_loss_is_carried_against_a_later_gain() {
+        let t = equity();
+        let mut l = TaxLedger::new();
+        assert_eq!(l.charge(0, -3.0 * LAKH, true, &t, SLAB), 0.0);
+        // 5 lakh of gain, 3 lakh of carried loss, then the 1.25 lakh exemption: 75,000 taxed.
+        let tax = l.charge(0, 5.0 * LAKH, true, &t, SLAB);
+        assert!((tax - 0.125 * 0.75 * LAKH).abs() < 1.0, "{tax}");
+    }
+
+    /// A loss carries across the year end, where the exemption does not.
+    #[test]
+    fn a_loss_outlives_the_year_the_exemption_dies_in() {
+        let t = equity();
+        let mut l = TaxLedger::new();
+        l.charge(0, -2.0 * LAKH, true, &t, SLAB);
+        let tax = l.charge(1, 4.0 * LAKH, true, &t, SLAB);
+        // Next year: 2 lakh of carried loss and a fresh 1.25 lakh exemption leave 75,000.
+        assert!((tax - 0.125 * 0.75 * LAKH).abs() < 1.0, "{tax}");
+    }
+
+    /// A short-term loss can be set against a long-term gain; a long-term loss cannot be set
+    /// against a short-term one. That asymmetry is in the Act, and it is worth pinning.
+    #[test]
+    fn a_long_term_loss_cannot_shelter_a_short_term_gain() {
+        let t = equity();
+        let mut short_loss = TaxLedger::new();
+        short_loss.charge(0, -2.0 * LAKH, false, &t, SLAB);
+        let sheltered = short_loss.charge(0, 2.0 * LAKH, true, &t, SLAB);
+        assert_eq!(sheltered, 0.0, "a short-term loss covers a long-term gain");
+
+        let mut long_loss = TaxLedger::new();
+        long_loss.charge(0, -2.0 * LAKH, true, &t, SLAB);
+        let unsheltered = long_loss.charge(0, 2.0 * LAKH, false, &t, SLAB);
+        assert!((unsheltered - 0.20 * 2.0 * LAKH).abs() < 1.0, "but not the other way: {unsheltered}");
+    }
+
+    /// Debt has no exemption and no long-term rate, so a gain pays the slab rate flat -- and
+    /// a loss on it is still carried.
+    #[test]
+    fn a_debt_loss_is_carried_too() {
+        let t = tax::treatment(Some("debt"));
+        let mut l = TaxLedger::new();
+        l.charge(0, -1.0 * LAKH, false, &t, SLAB);
+        let tax = l.charge(0, 3.0 * LAKH, false, &t, SLAB);
+        assert!((tax - SLAB * 2.0 * LAKH).abs() < 1.0, "{tax}");
+    }
 }

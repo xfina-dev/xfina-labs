@@ -109,6 +109,7 @@ fn a_dataset_in_two_files_runs_end_to_end() {
             weight: 100.0,
             files: vec![a, b],
             currency: Some("INR".into()),
+            tax_class: Some("equity-in".into()),
         }],
         plan: plan(1_000_000.0, 0.0),
         strategies: vec![Strategy::Hold],
@@ -118,8 +119,6 @@ fn a_dataset_in_two_files_runs_end_to_end() {
         },
         fx: vec![],
         cpi: vec![],
-        ltcg_rate: 12.5,
-        stcg_rate: 20.0,
         risk_free: 0.0,
         inflation: 0.0,
     };
@@ -149,8 +148,16 @@ fn a_dataset_in_two_files_runs_end_to_end() {
     assert!((r.xirr - r.twr).abs() < 1e-3, "{} vs {}", r.xirr, r.twr);
     // Value grew by the index: 0.05% a weekday over the whole period.
     assert!(r.r#final > 1_000_000.0);
-    // Nothing was sold, so selling at the end is the only tax there is.
-    assert!((r.post_tax - (r.r#final - 0.125 * (r.r#final - 1_000_000.0))).abs() < 1.0);
+    // Nothing was sold, so selling at the end is the only tax there is -- and the first 1.25
+    // lakh of a long-term equity gain is exempt, so the exit tax is 12.5% of what is over it.
+    // Two years held, so the whole gain is long-term.
+    let gain = r.r#final - 1_000_000.0;
+    let taxable = (gain - 125_000.0).max(0.0);
+    assert!(
+        (r.post_tax - (r.r#final - 0.125 * taxable)).abs() < 1.0,
+        "post-tax {} on a gain of {gain}",
+        r.post_tax
+    );
     // And with no CPI series, the run says its inflation was the assumed one.
     assert_eq!(out.inflation_from, "assumed");
 }
@@ -167,6 +174,8 @@ fn a_dollar_asset_needs_a_usd_inr_series() {
             weight: 100.0,
             files: vec![id],
             currency: Some("USD".into()),
+            // A holding abroad, which is how the law sees it whatever it holds.
+            tax_class: Some("foreign".into()),
         }],
         plan: PlanRequest {
             start_month: "2020-01".into(),
@@ -180,8 +189,6 @@ fn a_dollar_asset_needs_a_usd_inr_series() {
         },
         fx: vec![],
         cpi: vec![],
-        ltcg_rate: 12.5,
-        stcg_rate: 20.0,
         risk_free: 0.0,
         inflation: 6.0,
     };
@@ -205,6 +212,7 @@ fn a_cpi_series_sets_the_runs_inflation() {
             weight: 100.0,
             files: vec![id],
             currency: None,
+            tax_class: None,
         }],
         plan: PlanRequest {
             start_month: "2020-01".into(),
@@ -218,8 +226,6 @@ fn a_cpi_series_sets_the_runs_inflation() {
         },
         fx: vec![],
         cpi,
-        ltcg_rate: 12.5,
-        stcg_rate: 20.0,
         risk_free: 0.0,
         inflation: 6.0,
     };

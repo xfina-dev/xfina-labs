@@ -18,6 +18,7 @@ pub mod metrics;
 pub mod model;
 pub mod plan;
 pub mod sim;
+pub mod tax;
 
 use std::collections::BTreeMap;
 
@@ -144,6 +145,15 @@ pub fn run(request: &RunRequest, source: &dyn SeriesSource) -> Result<RunResult,
 
     // --- The money ----------------------------------------------------------
     let plan = Plan::build(&request.plan, months);
+    // How each holding is taxed, and what an extra rupee of income costs in each month. Both
+    // are settled here rather than inside the simulation, so every strategy is taxed the same
+    // way and the sim keeps taking plain numbers.
+    let treatments: Vec<tax::Treatment> = request
+        .assets
+        .iter()
+        .map(|a| tax::treatment(a.tax_class.as_deref()))
+        .collect();
+    let marginal: Vec<f64> = (0..months).map(|m| plan.marginal_rate(m)).collect();
     let contribution: Vec<f64> = (0..months).map(|m| plan.contribution(m)).collect();
     let mut invested = Vec::with_capacity(months);
     {
@@ -179,8 +189,8 @@ pub fn run(request: &RunRequest, source: &dyn SeriesSource) -> Result<RunResult,
         contribution: &contribution,
         months,
         start_month_of_year: start_month,
-        ltcg_rate: request.ltcg_rate,
-        stcg_rate: request.stcg_rate,
+        treatments: &treatments,
+        marginal: &marginal,
     };
 
     let results: Vec<StrategyResult> = request

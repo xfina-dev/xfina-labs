@@ -121,7 +121,7 @@ const SALARY_BY = [{ value: 'Ending', label: 'Ending' }, { value: 'Growth', labe
         <PlanChart :rows="rows" :format="short" />
         <!-- What the plan comes to, and the two assumptions behind it -->
         <p class="text-sm">Saving <span class="font-semibold tabular-nums">{{ rupees(rows[0].monthly) }} → {{ rupees(rows.at(-1).monthly) }}</span> a month: <span class="font-semibold tabular-nums">{{ short(total + (Number(plan.lumpsum) || 0)) }}</span> invested in all, with the {{ short(plan.lumpsum || 0) }} lumpsum.</p>
-        <p class="text-xs text-muted-foreground">Salary and savings rate change once a year. Income tax is a flat {{ plan.taxRate }}% for now.</p>
+        <p class="text-xs text-muted-foreground">Salary and savings rate change once a year. Income tax is this year's slabs on that year's salary, so it climbs as the salary does.</p>
       </CardContent>
     </Card>
   </div>

@@ -44,7 +44,14 @@ export const toggleTicked = (id) => {
 const thisMonth = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; })();
 // Step 4's plan (plan.js): the lumpsum, salary and savings rate with their curves, the investment day and the
 // contribution months. The end starts at this month and comes back to the run's last month.
-export const investments = reactive(savedSettings.investments ?? { ...DEFAULT_PLAN, endMonth: thisMonth });
+// A browser that used this before income tax followed the slabs has `taxRate` saved in its settings. The plan
+// no longer reads it, but leaving it there would make a NEW run record it, and the Result screen reads that
+// field to mean "this run was made while tax was a flat rate somebody typed" -- so the run would describe
+// itself wrongly. Dropped on load; a run already in the history keeps its own copy and still says what it did.
+const { taxRate: _wasFlat, ...savedPlan } = savedSettings.investments ?? {};
+export const investments = reactive(
+  savedSettings.investments ? savedPlan : { ...DEFAULT_PLAN, endMonth: thisMonth },
+);
 // The period comes from the data: Select Assets sets it to the dates every picked series shares, and until
 // something is imported there is nothing to run.
 export const selection = reactive({ series: [], reference: [], period: { from: null, to: null } }); // [{ tab, asset, series, type, files, ccy }]
@@ -221,11 +228,13 @@ export const changed = computed(() => {
   return { ...out, any: Object.values(out).some(Boolean) };
 });
 
-// What a run assumes that no dataset in it states. Flat rates, like the plan's income tax: the engine takes
-// them as numbers so they are stated once, here, rather than buried in the arithmetic.
+// What a run assumes that no dataset in it states. The engine takes them as numbers so they are stated once,
+// here, rather than buried in the arithmetic.
+//
+// Tax is not among them any more. Capital gains depend on what the holding is and how long the lot was held,
+// and income tax on what the salary reached that year, so neither is a number a run can carry: both live in
+// tax.js and engine/src/portfolio/tax.rs, which hold one year's law between them.
 export const ASSUMPTIONS = {
-  ltcgRate: 12.5, // long-term capital gains, a percent of the gain
-  stcgRate: 20, // a lot sold inside a year
   riskFree: 6.5, // what Sharpe and Sortino are measured over, a percent a year
   inflation: 6, // only used when no CPI series was picked; with one, the run's own CPI decides
 };
@@ -241,7 +250,6 @@ const planRequest = () => ({
   salaryGrowth: num(investments.salaryGrowth),
   salaryEnd: num(investments.salaryEnd) * (investments.salaryPer === 'year' ? 1 : 12),
   salaryCurve: investments.salaryCurve,
-  taxRate: num(investments.taxRate),
   rateStart: num(investments.rateStart),
   rateEnd: num(investments.rateEnd),
   rateCurve: investments.rateCurve,
@@ -298,6 +306,7 @@ export async function run() {
       weight: num(asset.weight),
       files: (picked?.files ?? []).map((id) => handles.get(id)).filter(Boolean),
       currency: picked?.ccy ?? 'INR',
+      taxClass: picked?.taxClass,
     }));
     const strategies = rebalancing.ticked.map((id) => strategyOf(id, rebalancing[id]));
     const out = await runBacktest({

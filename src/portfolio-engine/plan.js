@@ -1,8 +1,12 @@
 // The investment plan: a lumpsum, then each month a share of take-home pay. The salary (before tax) and the
 // savings rate (a share of what's left after tax) each move from a starting value to an ending one over the
-// contribution years, along a chosen curve; income tax takes an effective share of the salary. Salary and rate
-// change once a year (a raise, a new savings habit), not every month, so each contribution year has one salary
-// and one monthly investment: salary × (1 − tax) × savings rate.
+// contribution years, along a chosen curve; income tax is the current year's slabs on that year's salary, which
+// `tax.js` works out. Salary and rate change once a year (a raise, a new savings habit), not every month, so each
+// contribution year has one salary and one monthly investment: (salary − tax) × savings rate.
+//
+// The engine spends what this shows, so `engine/src/portfolio/plan.rs` is its twin, curve for curve.
+
+import { incomeTax } from './tax.js';
 
 // How a value travels from its start to its end. Compound grows by the same percentage each year (the salary's
 // natural curve); Linear by the same amount; Fast early covers most of the way in the first years; Fast late in
@@ -23,7 +27,6 @@ export const DEFAULT_PLAN = {
   salaryGrowth: 10, // % a year
   salaryEnd: 9_000_000,
   salaryCurve: 'Compound',
-  taxRate: 20, // income tax, an effective % of salary: assumed flat for now; the engine will compute it
   rateStart: 30, // % of take-home (salary after tax) saved and invested
   rateEnd: 50,
   rateCurve: 'S-curve',
@@ -58,7 +61,10 @@ export function planRows(p) {
     const salaryYear = along(p.salaryCurve, Number(p.salaryStart) || 0, end, x), salary = salaryYear / 12;
     const rate = along(p.rateCurve, Number(p.rateStart) || 0, Number(p.rateEnd) || 0, x) / 100;
     const first = (m0 - 1 + 12 * y);
-    const tax = salary * Math.min(1, Math.max(0, (Number(p.taxRate) || 0) / 100)), monthly = (salary - tax) * rate;
+    // Income tax is a year's arithmetic, not a month's: the slabs apply to the whole salary,
+    // so it is taken once and the remainder split twelve ways. A salary that grows through the
+    // run climbs the slabs as it goes, which a flat rate could not show.
+    const taxYear = incomeTax(salaryYear), tax = taxYear / 12, monthly = (salary - tax) * rate;
     return { year: y, from: `${y0 + Math.floor(first / 12)}-${String((first % 12) + 1).padStart(2, '0')}`, salaryYear, salary, tax, rate, monthly, spent: salary - tax - monthly };
   });
 }

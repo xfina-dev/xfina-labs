@@ -7,6 +7,27 @@ live as soon as it lands; the dates below are when it did.
 
 ### Added
 
+- Tax follows the current year's rules, and the holding, instead of two flat rates.
+  Income tax was a flat 20% of salary somebody had typed; it is the slabs now, on each
+  year's salary, with the standard deduction, the 87A rebate and its marginal relief, the
+  surcharge and cess. A salary that grows through a run climbs the bands as it goes, which
+  a flat rate could not show: on the default plan the first year's monthly investment moves
+  from ₹30,000 to ₹35,063, because ₹15 lakh never did pay 20%.
+- Capital gains follow what the holding is, not one rate for everything. Indian equity is
+  long after twelve months at 12.5% with the first ₹1.25 lakh of each year's gains exempt
+  and 20% short; anything held abroad needs twenty-four months and pays the slab rate when
+  it is short; Indian debt is never long-term, so every gain is ordinary income; and a gold
+  ETF turns long-term in a year where a gold fund-of-funds takes two. Region is read before
+  class, so a US treasury ETF is taxed as a foreign holding and not as Indian debt.
+- Losses count. A lot sold below cost used to be ignored, so a strategy that sold into a
+  fall was taxed as though the fall never happened. A loss is carried now and set against a
+  later gain, short-term against either kind and long-term only against long-term.
+- These apply one year's law to every year a run covers, deliberately: the question is what
+  a plan would have produced under the rules you face today. `tax.rs` names the year, and
+  `tests/data/income-tax.json` holds what each salary pays, read by both the engine's tests
+  and the page's, because the page works out the contributions itself and the two must not
+  drift.
+
 - `tidy-data.py` no longer reports a file as retired without moving it. Two
   copies wholly inside a third can carry the same name -- the same download taken
   twice, one of them into a run folder -- and only the first could take that name

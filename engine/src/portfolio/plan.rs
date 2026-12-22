@@ -6,6 +6,7 @@
 //! describe a plan that was never run.
 
 use crate::portfolio::model::PlanRequest;
+use crate::portfolio::tax;
 
 /// How a value travels from its start to its end.
 fn along(curve: &str, a: f64, b: f64, x: f64) -> f64 {
@@ -30,6 +31,9 @@ fn along(curve: &str, a: f64, b: f64, x: f64) -> f64 {
 #[derive(Debug, Clone, Copy)]
 pub struct PlanYear {
     pub salary_year: f64,
+    /// Income tax on that salary, by the current year's slabs. Kept so the page can show
+    /// what it took rather than only the net.
+    pub tax_year: f64,
     pub rate: f64,
     pub monthly: f64,
 }
@@ -64,7 +68,6 @@ impl Plan {
         };
         let curve = p.salary_curve.as_deref().unwrap_or("Compound");
         let rate_curve = p.rate_curve.as_deref().unwrap_or("S-curve");
-        let tax = (p.tax_rate / 100.0).clamp(0.0, 1.0);
         let years = (0..year_count)
             .map(|y| {
                 let x = if year_count > 1 {
@@ -73,12 +76,16 @@ impl Plan {
                     0.0
                 };
                 let salary_year = along(curve, start, salary_end, x);
-                let salary = salary_year / 12.0;
+                // Income tax is a year's arithmetic, not a month's: the slabs apply to the
+                // whole salary, so it is taken once and the remainder split twelve ways.
+                // A salary that grows through the run climbs the slabs as it goes.
+                let tax_year = tax::income_tax(salary_year);
                 let rate = along(rate_curve, p.rate_start, p.rate_end, x) / 100.0;
                 PlanYear {
                     salary_year,
+                    tax_year,
                     rate,
-                    monthly: (salary - salary * tax) * rate,
+                    monthly: (salary_year - tax_year) / 12.0 * rate,
                 }
             })
             .collect();
@@ -91,13 +98,26 @@ impl Plan {
         }
     }
 
+    /// The year a given month falls in.
+    fn year_of(&self, m: usize) -> PlanYear {
+        self.years[(m / 12).min(self.years.len() - 1)]
+    }
+
+    /// The rate an extra rupee of ordinary income would be taxed at in month `m`.
+    ///
+    /// This is what a short-term gain on debt or on a foreign holding costs: the law taxes it
+    /// as income, so it is the salary that year which sets the rate, not the portfolio.
+    pub fn marginal_rate(&self, m: usize) -> f64 {
+        tax::marginal_rate(self.year_of(m).salary_year)
+    }
+
     /// What goes in `m` months after the first contribution: the lumpsum with
     /// the first instalment, then that year's monthly investment.
     pub fn contribution(&self, m: usize) -> f64 {
         if m >= self.months {
             return 0.0;
         }
-        let year = self.years[(m / 12).min(self.years.len() - 1)];
+        let year = self.year_of(m);
         (if m == 0 { self.lumpsum } else { 0.0 }) + year.monthly
     }
 }

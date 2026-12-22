@@ -15,6 +15,7 @@ import ReturnsChart from './ReturnsChart.vue';
 import { ASSETS } from './allocation.js';
 import { idOf } from './identity.js';
 import { planRows, salarySpan } from './plan.js';
+import { effectiveRate, TAX_CLASS_LABEL } from './tax.js';
 import { downloadCsv, downloadJson, downloadPng } from './exportFiles.js';
 import { history, MAX_COMPARE, remove, toggleCompare, clearAll, run as runEngine, runState, blocked, resultOf, runOf, isTrimmed, STRATEGIES, ASSUMPTIONS, ui } from './store.js';
 import { versions } from './engine.js';
@@ -187,11 +188,26 @@ const planSummary = computed(() => {
     ['Lumpsum', rs(Number(inv.lumpsum) || 0)],
     ['Salary, a year before tax', `${rs(rows[0].salaryYear)} → ${rs(span.end)}`],
     ['Salary growth', `${(span.growth * 100).toFixed(1)}% a year, ${inv.salaryCurve}`],
-    ...('taxRate' in inv ? [['Income tax', `${inv.taxRate}% of salary, assumed`]] : []),
+    // Income tax used to be a flat percentage somebody typed. It is the current year's slabs now, so what
+    // it takes is worked out, and it climbs as the salary crosses each band: both ends are worth showing.
+    ...('taxRate' in inv
+      ? [['Income tax', `${inv.taxRate}% of salary, assumed`]] // a run saved while it was still flat
+      : [['Income tax', `${effectiveRate(rows[0].salaryYear).toFixed(1)}% → ${effectiveRate(span.end).toFixed(1)}% of salary, current-year slabs`]]),
     ['Savings rate, of take-home', `${Math.round(rows[0].rate * 100)}% → ${Math.round(rows.at(-1).rate * 100)}%, ${inv.rateCurve}`],
     ['Monthly investment', `${rs(rows[0].monthly)} → ${rs(rows.at(-1).monthly)}`],
   ];
 });
+// How each kind of holding in this run is taxed, one line each, in the order the holdings appear. A run
+// saved before holdings carried a tax class yields nothing here and the panel says so instead.
+const taxLines = computed(() => {
+  const seen = [];
+  for (const s of settings.value?.series ?? []) {
+    const label = TAX_CLASS_LABEL[s.taxClass];
+    if (label && !seen.includes(label)) seen.push(label);
+  }
+  return seen;
+});
+
 const strategyName = (id) => STRATEGIES.find((x) => x.id === id)?.name ?? id;
 const strategyRows = computed(() => {
   const st = settings.value?.strategy;
@@ -594,8 +610,16 @@ function exportResult() {
                 </template>
                 <div class="flex justify-between gap-3"><dt class="text-muted-foreground">Investment day</dt><dd>{{ settings.investments.investDay }}</dd></div>
                 <div class="flex justify-between gap-3"><dt class="text-muted-foreground">Contributions</dt><dd class="font-mono text-xs">{{ settings.investments.startMonth }} → {{ settings.investments.endMonth }}</dd></div>
-                <!-- What the tax figures assume; the mock does not ask for it yet -->
-                <div class="flex justify-between gap-3" title="Long-term capital gains on lots held over a year, short-term on lots sold inside one; what the tax figures in Returns and risks assume"><dt class="text-muted-foreground">Tax on gains</dt><dd>{{ ASSUMPTIONS.ltcgRate }}% LTCG, {{ ASSUMPTIONS.stcgRate }}% STCG</dd></div>
+                <!-- What the tax figures assume: one line per kind of holding this run held, since the
+                     holding period and the rate are the holding's own. A run saved before holdings carried
+                     a tax class has none to list, and says what it assumed at the time instead. -->
+                <template v-if="taxLines.length">
+                  <div v-for="(line, i) in taxLines" :key="line" class="flex justify-between gap-3" :title="'How a sale of this kind of holding is taxed, under the current year\'s rules, which this run applies to every year it covers'">
+                    <dt class="text-muted-foreground">{{ i === 0 ? 'Tax on gains' : '' }}</dt>
+                    <dd class="text-right">{{ line }}</dd>
+                  </div>
+                </template>
+                <div v-else class="flex justify-between gap-3" title="What this run assumed when it was saved, before tax followed the holding"><dt class="text-muted-foreground">Tax on gains</dt><dd>12.5% LTCG, 20% STCG</dd></div>
                 <div v-if="runData" class="flex justify-between gap-3" :title="runData.inflationFrom === 'cpi' ? 'From the inflation series picked in Series, over this run\'s own period' : 'No inflation series was picked, so a flat rate is assumed'"><dt class="text-muted-foreground">Inflation</dt><dd class="tabular-nums">{{ pct(runData.inflation) }} a year, {{ runData.inflationFrom === 'cpi' ? 'from CPI' : 'assumed' }}</dd></div>
               </dl>
             </section>
