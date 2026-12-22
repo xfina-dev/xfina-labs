@@ -13,12 +13,21 @@ live as soon as it lands; the dates below are when it did.
   surcharge and cess. A salary that grows through a run climbs the bands as it goes, which
   a flat rate could not show: on the default plan the first year's monthly investment moves
   from ₹30,000 to ₹35,063, because ₹15 lakh never did pay 20%.
-- Capital gains follow what the holding is, not one rate for everything. Indian equity is
-  long after twelve months at 12.5% with the first ₹1.25 lakh of each year's gains exempt
-  and 20% short; anything held abroad needs twenty-four months and pays the slab rate when
-  it is short; Indian debt is never long-term, so every gain is ordinary income; and a gold
-  ETF turns long-term in a year where a gold fund-of-funds takes two. Region is read before
-  class, so a US treasury ETF is taxed as a foreign holding and not as Indian debt.
+- Capital gains follow what the holding is: three rates over the catalogue's 121 datasets.
+  Indian equity (40) is long after twelve months at 12.5%, with the first ₹1.25 lakh of each
+  year's gains exempt and 20% short. Indian debt (20) is never long-term, so every gain is
+  ordinary income at the slab rate. Everything else (49) takes twenty-four months, pays 12.5%
+  long and the slab rate short, and gets no exemption -- that is every US and Global holding
+  whatever it holds, and an Indian gold fund of funds. Region is read before class, so a US
+  treasury ETF is taxed as a foreign holding and not as Indian debt, and an Indian feeder fund
+  investing in the Nasdaq is not an equity-oriented fund.
+- Gold crosses those rules twice, so it is read first. A gold ETF is listed, so it turns
+  long-term in twelve months wherever it is listed -- but it is not equity, so it gets neither
+  the exemption nor equity's 20%, and a short gain is ordinary income (10 datasets, the MCX
+  spot index among them). An Irish gold ETP is an ETC, a debt security rather than a fund
+  however much metal stands behind it, so it is taxed as debt and never turns long-term at all
+  (2 datasets). A listing now travels with a matched instrument, which is what makes that last
+  distinction possible.
 - Losses count. A lot sold below cost used to be ignored, so a strategy that sold into a
   fall was taxed as though the fall never happened. A loss is carried now and set against a
   later gain, short-term against either kind and long-term only against long-term.

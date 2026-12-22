@@ -145,26 +145,25 @@ const EQUITY_IN: Treatment = Treatment {
     label: "Indian equity: long after 12 months at 12.5% over ₹1.25 lakh a year, else 20%",
 };
 
-/// Anything held abroad, which is what every US and Global row in the catalogue is: a foreign
-/// security, whatever it holds. A US treasury ETF is not Indian debt and a US gold trust is
-/// not an Indian gold ETF -- being abroad is what decides it, so region is read before class.
-/// Long only after two years, and a short-term gain is ordinary income.
+/// Everything that is neither Indian equity nor debt: anything held abroad, whatever it holds,
+/// and an Indian gold fund of funds. Not equity-oriented and not listed here, so two years,
+/// and a short-term gain is ordinary income.
 ///
-/// One of the two readings worth questioning. An Indian fund-of-funds investing in the same
-/// index is taxed this way too since Budget 2024, so the answer agrees either way; holding
-/// through a foreign broker under the LRS does not change it.
-const FOREIGN: Treatment = Treatment {
+/// This is what keeps a US treasury ETF out of the debt bucket and an Indian feeder fund
+/// investing in the Nasdaq out of the equity one: neither is an equity-oriented Indian fund.
+const OTHER: Treatment = Treatment {
     long_after: Some(24),
     ltcg_pct: 12.5,
     stcg_pct: None,
     annual_exemption: 0.0,
-    label: "Held abroad: long after 24 months at 12.5%, else at your slab rate",
+    label: "Everything else: long after 24 months at 12.5%, else at your slab rate",
 };
 
-/// Indian debt, whatever the wrapper -- gilt fund, liquid fund, G-Sec ETF or the index itself.
-/// Units bought on or after 1 April 2023 are never long-term, so every gain is ordinary
-/// income. The harshest line in the table and the one most often forgotten. Debt held abroad
-/// is `FOREIGN`, not this.
+/// Debt: Indian debt whatever the wrapper -- gilt fund, liquid fund, G-Sec ETF or the index
+/// itself -- and Irish gold, which is an ETC and therefore a debt security rather than a fund,
+/// however much metal sits behind it. Never long-term, so every gain is ordinary income. The
+/// harshest line in the table and the one most often forgotten. Debt held abroad is `OTHER`:
+/// being abroad is read before what it holds.
 const DEBT: Treatment = Treatment {
     long_after: None,
     ltcg_pct: 0.0,
@@ -173,41 +172,29 @@ const DEBT: Treatment = Treatment {
     label: "Debt: never long-term, every gain at your slab rate",
 };
 
-/// A gold ETF, listed, and the spot price index that stands in for one.
-///
-/// The second reading worth questioning: sources disagree on whether a listed gold ETF turns
-/// long-term after 12 months or 24. Twelve is used, on the reading that Budget 2024 set one
-/// period for every listed security. If you want the cautious answer, change this to 24 and
-/// the whole tool follows -- that is the reason the table is one place.
+/// A gold ETF, wherever it is listed, and the MCX spot price index that stands in for one.
+/// Listed, so twelve months -- but not equity, so neither the exemption nor equity's 20%: a
+/// short-term gain is ordinary income. The Irish ones are not here; they are `DEBT`.
 const GOLD_LISTED: Treatment = Treatment {
     long_after: Some(12),
     ltcg_pct: 12.5,
     stcg_pct: None,
     annual_exemption: 0.0,
-    label: "Gold ETF: long after 12 months at 12.5%, else at your slab rate",
-};
-
-/// A gold savings fund: a fund of funds, not listed, so two years.
-const GOLD_FUND: Treatment = Treatment {
-    long_after: Some(24),
-    ltcg_pct: 12.5,
-    stcg_pct: None,
-    annual_exemption: 0.0,
-    label: "Gold fund: long after 24 months at 12.5%, else at your slab rate",
+    label: "Listed gold: long after 12 months at 12.5%, else at your slab rate",
 };
 
 /// The treatment for a tax class, as `src/portfolio-engine/tax.js` names it: `equity-in`,
-/// `foreign`, `debt`, `gold-listed` or `gold-fund`.
+/// `other`, `debt` or `gold-listed`. Four classes for three rates -- gold is listed like
+/// equity but taxed like everything else, so its period and its rate come from different rows.
 ///
 /// An unknown class, which is what a run saved before this existed sends, is treated as
 /// Indian equity: it is the commonest holding and the mildest rate, so an old run's figures
 /// move as little as they can.
 pub fn treatment(class: Option<&str>) -> Treatment {
     match class.unwrap_or("equity-in") {
-        "foreign" => FOREIGN,
+        "other" => OTHER,
         "debt" => DEBT,
         "gold-listed" => GOLD_LISTED,
-        "gold-fund" => GOLD_FUND,
         _ => EQUITY_IN,
     }
 }
@@ -336,7 +323,7 @@ mod tests {
     #[test]
     fn only_indian_equity_has_the_annual_exemption() {
         assert_eq!(treatment(Some("equity-in")).annual_exemption, 1.25 * LAKH);
-        for other in ["foreign", "debt", "gold-listed", "gold-fund"] {
+        for other in ["other", "debt", "gold-listed"] {
             assert_eq!(treatment(Some(other)).annual_exemption, 0.0, "{other}");
         }
     }

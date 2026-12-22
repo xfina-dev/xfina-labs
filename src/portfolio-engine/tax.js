@@ -69,34 +69,52 @@ export const effectiveRate = (salaryYear) =>
 
 // --- Which tax class a holding is in ----------------------------------------------------
 
-// Region is read first, and that is the whole point: a US treasury ETF is not Indian debt and
-// a US gold trust is not an Indian gold ETF. Being held abroad decides the treatment, whatever
-// the holding is made of.
+// Three rates, and one period that is not where you would guess.
+//
+//   Equity      12.5% after twelve months, the first 1.25 lakh of the year exempt, 20% short
+//   Other       12.5% after twenty-four months, no exemption, the slab rate while short
+//   Debt        never long-term: every gain is ordinary income, at the slab rate
+//
+// Gold sits across them, which is why it is read first:
+//
+//   A gold ETF is listed, so twelve months -- wherever it is listed. It is not equity, so it
+//   gets neither the exemption nor equity's 20%: a short gain is ordinary income. The MCX
+//   spot index stands in for one and follows it.
+//   An Irish gold ETP is an ETC, which is a debt security and not a fund at all, however much
+//   metal sits behind it. So it is taxed as debt, at the slab rate.
+//   A gold fund of funds is not listed, so it is Other: twenty-four months.
+//
+// After gold, region decides: anything held abroad is Other, whatever it holds. That is what
+// keeps a US treasury ETF out of the debt bucket and an Indian feeder fund investing in the
+// Nasdaq out of the equity one -- neither is an equity-oriented Indian fund, and being abroad
+// is what the law reads.
 //
 // The keys are the engine's, and `tax.rs` holds what each one means.
-export function taxClassOf({ cls, region, vehicle }) {
-  if (region && region !== 'india') return 'foreign';
+export function taxClassOf({ cls, region, vehicle, listing }) {
+  if (cls === 'gold') {
+    if (listing === 'irish') return 'debt';
+    // The catalogue's own word is `mf`; the Series screen's badge for the same thing is `MF`.
+    return String(vehicle).toLowerCase() === 'mf' ? 'other' : 'gold-listed';
+  }
+  if (region && region !== 'india') return 'other';
   if (cls === 'debt') return 'debt';
-  // A fund of funds is not listed, so it needs two years where an ETF needs one. `vehicle`
-  // arrives either as the catalogue's own word (`mf`) or as the badge the Series screen shows
-  // for what the file turned out to be (`MF`), so both are read.
-  if (cls === 'gold') return String(vehicle).toLowerCase() === 'mf' ? 'gold-fund' : 'gold-listed';
   return 'equity-in';
 }
 
-/// The same, from the catalogue's own key for an asset (`india|gold|Gold`) and the type badge
-/// its series carries. This is the form the Series screen has to hand.
-export function taxClassOfKey(assetKey, vehicle) {
+/// The same, from the catalogue's own key for an asset (`india|gold|Gold`), the type badge its
+/// series carries, and where the instrument behind it is listed. This is the form the Series
+/// screen has to hand. An unmatched series knows no listing, and a gold one then reads as
+/// listed, which is what all but two of the catalogue's gold ETFs are.
+export function taxClassOfKey(assetKey, vehicle, listing) {
   const [region, cls] = String(assetKey ?? '').split('|');
-  return taxClassOf({ cls, region, vehicle });
+  return taxClassOf({ cls, region, vehicle, listing });
 }
 
 // What each class is, for the Assumptions panel. The rates live in `tax.rs`; these are the
 // same sentences, because the panel has to say what the run did and the run reads that file.
 export const TAX_CLASS_LABEL = {
   'equity-in': 'Indian equity: long after 12 months at 12.5% over ₹1.25 lakh a year, else 20%',
-  foreign: 'Held abroad: long after 24 months at 12.5%, else at your slab rate',
-  debt: 'Debt: never long-term, every gain at your slab rate',
-  'gold-listed': 'Gold ETF: long after 12 months at 12.5%, else at your slab rate',
-  'gold-fund': 'Gold fund: long after 24 months at 12.5%, else at your slab rate',
+  'gold-listed': 'Listed gold: long after 12 months at 12.5%, else at your slab rate',
+  other: 'Everything else: long after 24 months at 12.5%, else at your slab rate',
+  debt: 'Debt, Irish gold ETCs included: never long-term, every gain at your slab rate',
 };

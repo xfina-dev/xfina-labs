@@ -175,7 +175,7 @@ fn a_dollar_asset_needs_a_usd_inr_series() {
             files: vec![id],
             currency: Some("USD".into()),
             // A holding abroad, which is how the law sees it whatever it holds.
-            tax_class: Some("foreign".into()),
+            tax_class: Some("other".into()),
         }],
         plan: PlanRequest {
             start_month: "2020-01".into(),

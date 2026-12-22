@@ -73,8 +73,8 @@ pub struct AssetRequest {
     /// ISO 4217. Anything but `INR` is converted with `fx`.
     #[serde(default)]
     pub currency: Option<String>,
-    /// How a sale of this holding is taxed: `equity-in`, `foreign`, `debt`,
-    /// `gold-listed` or `gold-fund`, as `src/portfolio-engine/taxClass.js` decides from the
+    /// How a sale of this holding is taxed: `equity-in`, `other`, `debt`,
+    /// `gold-listed`, as `src/portfolio-engine/taxClass.js` decides from the
     /// catalogue's class, region and vehicle. A run saved before this existed sends none, and
     /// is taxed as Indian equity -- see `tax::treatment`.
     #[serde(default)]

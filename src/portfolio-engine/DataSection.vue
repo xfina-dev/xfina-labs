@@ -120,7 +120,7 @@ watchEffect(() => {
       // `taxClass` is how a sale of this holding is taxed, from where the asset is and what
       // the file turned out to be. Settled here, where the catalogue's key is to hand, rather
       // than guessed from a name in the engine.
-      : { tab: x.title, asset: a.name, series: s.name, type: s.type, files: fileIdsOf(s), ccy: s.ccy, taxClass: taxClassOfKey(a.key, s.type) };
+      : { tab: x.title, asset: a.name, series: s.name, type: s.type, files: fileIdsOf(s), ccy: s.ccy, taxClass: taxClassOfKey(a.key, s.type, s.dataset?.listing) };
   }));
   selection.series = chosenIn(false);
   selection.reference = chosenIn(true);

@@ -73,6 +73,9 @@ export function catalogue(nodes) {
       id: i.id,
       asset: n.asset,
       vehicle: n.vehicle,
+      // Where it is listed (`irish`, `us`, `india`, ...). Tax reads it: an Irish gold ETP is
+      // an ETC, a debt security rather than a fund, and is taxed as debt. See tax.js.
+      listing: n.listing ?? null,
       // The first date this instrument can have a value for. A file that
       // starts earlier is not it, whatever its name says, which is what tells
       // a fund's Regular plan from the Direct plan opened years later.

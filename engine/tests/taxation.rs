@@ -68,16 +68,16 @@ fn indian_equity_short_pays_twenty_percent() {
 /// A holding abroad needs two years, not one. At eighteen months it is still short-term,
 /// and a short-term gain there is ordinary income: the slab rate, cess included.
 #[test]
-fn a_foreign_holding_is_short_term_at_eighteen_months() {
-    let tax = gain_of_ten_lakh(18, "foreign");
+fn a_other_holding_is_short_term_at_eighteen_months() {
+    let tax = gain_of_ten_lakh(18, "other");
     assert!((tax - SLAB * 10.0 * LAKH).abs() < 1.0, "{tax}");
 }
 
 /// Past two years it turns long-term, at 12.5% -- and with no exemption, which is what
 /// separates it from the Indian equity case above.
 #[test]
-fn a_foreign_holding_is_long_term_past_two_years() {
-    let tax = gain_of_ten_lakh(30, "foreign");
+fn a_other_holding_is_long_term_past_two_years() {
+    let tax = gain_of_ten_lakh(30, "other");
     assert!((tax - 0.125 * 10.0 * LAKH).abs() < 1.0, "{tax}");
 }
 
@@ -91,13 +91,13 @@ fn debt_never_becomes_long_term() {
     assert!((one_year - SLAB * 10.0 * LAKH).abs() < 1.0, "{one_year}");
 }
 
-/// A listed gold ETF turns long-term after twelve months, a gold fund-of-funds only after
-/// twenty-four. At eighteen months the same gain is taxed two different ways, which is the
-/// clearest demonstration that the wrapper matters and not the metal.
+/// A listed gold ETF turns long-term after twelve months; a gold fund of funds is not listed,
+/// so it is Other and takes twenty-four. At eighteen months the same gain on the same metal is
+/// taxed two different ways, which is the clearest demonstration that the wrapper decides it.
 #[test]
 fn the_gold_wrapper_decides_the_holding_period() {
     let etf = gain_of_ten_lakh(18, "gold-listed");
-    let fund = gain_of_ten_lakh(18, "gold-fund");
+    let fund = gain_of_ten_lakh(18, "other");
     assert!((etf - 0.125 * 10.0 * LAKH).abs() < 1.0, "the ETF is long by now: {etf}");
     assert!((fund - SLAB * 10.0 * LAKH).abs() < 1.0, "the fund is not: {fund}");
     assert!(fund > etf);
@@ -183,4 +183,14 @@ fn a_slab_rate_gain_follows_the_salary() {
     assert_eq!(run(0.0), 0.0);
     assert!((run(SLAB) - SLAB * 10.0 * LAKH).abs() < 1.0);
     assert!((run(0.10 * 1.04) - 0.104 * 10.0 * LAKH).abs() < 1.0);
+}
+
+/// An Irish gold ETP is an ETC: a debt security, not a fund, however much metal stands behind
+/// it. So it never turns long-term, and ten years of holding changes nothing -- the opposite
+/// end of the table from the ETF above, on the same asset.
+#[test]
+fn irish_gold_is_taxed_as_debt() {
+    let ten_years = gain_of_ten_lakh(121, "debt");
+    assert!((ten_years - SLAB * 10.0 * LAKH).abs() < 1.0, "{ten_years}");
+    assert!(ten_years > gain_of_ten_lakh(121, "gold-listed"));
 }

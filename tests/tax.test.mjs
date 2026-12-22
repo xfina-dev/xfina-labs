@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { incomeTax, taxClassOf, TAX_CLASS_LABEL } from '../src/portfolio-engine/tax.js';
+import { incomeTax, taxClassOf, taxClassOfKey, TAX_CLASS_LABEL } from '../src/portfolio-engine/tax.js';
 
 const shared = JSON.parse(readFileSync(new URL('./data/income-tax.json', import.meta.url), 'utf8'));
 const LAKH = 100_000;
@@ -42,28 +42,70 @@ test('a missing or junk salary pays nothing rather than NaN', () => {
   }
 });
 
-// Region is read before class: a US treasury ETF is a foreign holding, not Indian debt.
-test('the tax class is decided by where a holding is before what it holds', () => {
-  assert.equal(taxClassOf({ cls: 'debt', region: 'us', vehicle: 'etf' }), 'foreign');
-  assert.equal(taxClassOf({ cls: 'gold', region: 'us', vehicle: 'etf' }), 'foreign');
-  assert.equal(taxClassOf({ cls: 'equity', region: 'global', vehicle: 'index' }), 'foreign');
+// Gold is read before region, because its period is the listed one wherever it is listed.
+test('a gold ETF is twelve months wherever it is listed, and a gold fund is not', () => {
+  for (const region of ['india', 'us', 'global']) {
+    assert.equal(taxClassOf({ cls: 'gold', region, vehicle: 'etf' }), 'gold-listed', region);
+  }
+  // The MCX spot index stands in for an ETF and follows it.
+  assert.equal(taxClassOf({ cls: 'gold', region: 'india', vehicle: 'index' }), 'gold-listed');
+  // A fund of funds is not listed: twenty-four months, like everything else that is not.
+  assert.equal(taxClassOf({ cls: 'gold', region: 'india', vehicle: 'mf' }), 'other');
+  assert.equal(taxClassOf({ cls: 'gold', region: 'india', vehicle: 'MF' }), 'other');
+});
+
+// An Irish gold ETP is an ETC: a debt security, not a fund. It is the one place a listing
+// changes the answer, so it is read before the vehicle.
+test('Irish gold is taxed as debt, whatever its vehicle says', () => {
+  assert.equal(taxClassOf({ cls: 'gold', region: 'global', vehicle: 'etf', listing: 'irish' }), 'debt');
+  assert.notEqual(taxClassOf({ cls: 'gold', region: 'global', vehicle: 'etf', listing: 'us' }), 'debt');
+  assert.notEqual(taxClassOf({ cls: 'gold', region: 'global', vehicle: 'etf', listing: 'switzerland' }), 'debt');
+});
+
+// Region is read before class for everything that is not gold.
+test('held abroad beats what it holds', () => {
+  assert.equal(taxClassOf({ cls: 'debt', region: 'us', vehicle: 'etf' }), 'other');
+  assert.equal(taxClassOf({ cls: 'equity', region: 'global', vehicle: 'index' }), 'other');
+  // An Indian feeder fund investing abroad is not an equity-oriented Indian fund.
+  assert.equal(taxClassOf({ cls: 'equity', region: 'us', vehicle: 'mf' }), 'other');
   assert.equal(taxClassOf({ cls: 'debt', region: 'india', vehicle: 'mf' }), 'debt');
   assert.equal(taxClassOf({ cls: 'equity', region: 'india', vehicle: 'etf' }), 'equity-in');
 });
 
-test('an Indian gold ETF and an Indian gold fund are not the same class', () => {
-  assert.equal(taxClassOf({ cls: 'gold', region: 'india', vehicle: 'etf' }), 'gold-listed');
-  assert.equal(taxClassOf({ cls: 'gold', region: 'india', vehicle: 'index' }), 'gold-listed');
-  assert.equal(taxClassOf({ cls: 'gold', region: 'india', vehicle: 'mf' }), 'gold-fund');
+test('the key form reads the region and class out of the asset key', () => {
+  assert.equal(taxClassOfKey('india|equity|Nifty 50', 'ETF'), 'equity-in');
+  assert.equal(taxClassOfKey('us|debt|Long duration', 'ETF'), 'other');
+  assert.equal(taxClassOfKey('global|gold|Gold', 'ETF', 'irish'), 'debt');
+  assert.equal(taxClassOfKey('global|gold|Gold', 'ETF', 'us'), 'gold-listed');
+  // An unmatched series knows no listing; gold then reads as listed, which all but two are.
+  assert.equal(taxClassOfKey('global|gold|Gold', 'ETF', undefined), 'gold-listed');
 });
 
 test('every class the deriver can return has something to say in the panel', () => {
   const classes = new Set();
   for (const cls of ['equity', 'debt', 'gold']) {
     for (const region of ['india', 'us', 'global']) {
-      for (const vehicle of ['index', 'etf', 'mf']) classes.add(taxClassOf({ cls, region, vehicle }));
+      for (const vehicle of ['index', 'etf', 'mf']) {
+        for (const listing of [undefined, 'irish', 'us', 'india']) classes.add(taxClassOf({ cls, region, vehicle, listing }));
+      }
     }
   }
   for (const c of classes) assert.ok(TAX_CLASS_LABEL[c], `no label for ${c}`);
   assert.equal(classes.size, Object.keys(TAX_CLASS_LABEL).length, 'a label with no class, or the other way');
+});
+
+// The whole catalogue, every instrument, against the three rates. This is the check that the
+// rules cover what is actually there rather than what they were written against.
+test('all 121 catalogue instruments fall into the three rates', () => {
+  const tree = JSON.parse(readFileSync(new URL('../src/portfolio-engine/tree.json', import.meta.url), 'utf8'));
+  const counts = {};
+  let n = 0;
+  for (const node of tree.nodes) {
+    const c = taxClassOf({ cls: node.class, region: node.region, vehicle: node.vehicle, listing: node.listing });
+    assert.ok(TAX_CLASS_LABEL[c], `${node.region}/${node.class}/${node.vehicle} fell outside the rules`);
+    counts[c] = (counts[c] ?? 0) + node.instruments.length;
+    n += node.instruments.length;
+  }
+  assert.equal(n, 121, 'the catalogue changed size: check the split still reads right');
+  assert.deepEqual(counts, { 'equity-in': 40, other: 49, debt: 22, 'gold-listed': 10 });
 });
