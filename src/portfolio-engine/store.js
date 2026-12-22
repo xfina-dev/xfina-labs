@@ -6,7 +6,7 @@
 import { reactive, watch, computed } from 'vue';
 import { ASSETS } from './allocation.js';
 import { assetId } from './identity.js';
-import { DEFAULT_PLAN, salarySpan } from './plan.js';
+import { DEFAULT_PLAN, planRows, salarySpan } from './plan.js';
 import { runBacktest, referencePoints } from './engine.js';
 import { resident } from './imports.js';
 
@@ -268,6 +268,19 @@ export const blocked = computed(() => {
   if (missing.length) return `${missing.map((a) => a.name).join(', ')} has a weight but no series picked.`;
   const foreign = allocated.some((a) => (selection.series.find((x) => `${x.tab}|${x.asset}` === a.key)?.ccy ?? 'INR') !== 'INR');
   if (foreign && !selection.reference.some((r) => r.type === 'FX')) return 'An asset is quoted in dollars: pick a USD/INR series under Reference, in Series.';
+  // A plan that puts no money in runs perfectly well and answers nothing: every figure comes back zero, which
+  // reads as a broken engine rather than an empty portfolio. Whether it puts money in is the engine's answer
+  // rather than a guess at the fields, because a zero lumpsum, a zero savings rate, a zero salary and a salary
+  // entirely below the taxable threshold with nothing saved from it all arrive here looking the same.
+  let contributes;
+  try {
+    contributes = planRows(planRequest()).some((r) => r.monthly > 0);
+  } catch (e) {
+    // The engine names the field it could not read, which is more use than anything this could say instead.
+    return String(e?.message ?? e);
+  }
+  if (num(investments.lumpsum) <= 0 && !contributes)
+    return 'This plan invests nothing: set a lumpsum, or a savings rate above 0%, in Plan Investments.';
   return null;
 });
 

@@ -5,6 +5,13 @@ live as soon as it lands; the dates below are when it did.
 
 ## Unreleased
 
+### Added
+
+- Run says so when the plan invests nothing, instead of running and handing back a table of
+  zeros. A zero lumpsum with a zero savings rate is a plan that can only answer zero, and a
+  screen full of zeros reads as a broken engine rather than an empty portfolio. Whether a plan
+  contributes is the engine's answer, not a guess at the input fields.
+
 ### Changed
 
 - One implementation of every number. The page carried its own copy of the salary curves, the
