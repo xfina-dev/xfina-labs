@@ -7,6 +7,27 @@ live as soon as it lands; the dates below are when it did.
 
 ### Added
 
+- Sweeps: many mixes over one history, from the CLI. `npm run cli sweep <request.json>
+  --step 10` generates every allocation over the request's assets in ten-percent steps and
+  runs each one under each strategy, writing the comparison as CSV. Two assets in tens is
+  11 runs, three is 66, four is 286. A fourteen-year two-asset sweep of 22 runs takes under
+  half a second.
+- `engine/src/portfolio/scenarios.rs` implements `compute_scenarios` to the shape specified
+  for `xfingine::portfolio::compute_scenarios` (xfina-dev/xfingine#14), down to the field
+  names, so that when that lands this module is deleted rather than rewritten. A scenario
+  inherits whatever it leaves out; a partial allocation keeps the base weight for assets it
+  does not name; naming an asset the portfolio does not hold is an error rather than a
+  silent no-op, because a typo in a sweep would otherwise read as a finding.
+- A scenario cannot vary the market data, and that is enforced by the type rather than by a
+  check: `Scenario` has no field for files, period or currency. Every run in a sweep sees
+  the same prices over the same period, which is what makes a difference between two rows a
+  difference between two decisions and nothing else.
+
+### Removed
+
+- `PlanRequest.taxRate`, dead since income tax became the current year's slabs. Nothing had
+  read it; serde ignores unknown fields, so a request saved while it existed still runs.
+
 - The engine from a terminal: `npm run cli`. `verify <dir>` reads every file in a directory
   and says what each one turned out to be, which until now could only be had by importing
   files into a browser one at a time. `run <request.json>` runs a backtest and prints the

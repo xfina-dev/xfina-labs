@@ -82,7 +82,6 @@ fn plan(lumpsum: f64, monthly_salary_year: f64) -> PlanRequest {
         salary_growth: 0.0,
         salary_end: monthly_salary_year,
         salary_curve: Some("Compound".into()),
-        tax_rate: 0.0,
         rate_start: 10.0,
         rate_end: 10.0,
         rate_curve: Some("Linear".into()),
@@ -307,4 +306,82 @@ fn drift_measures_how_far_a_strategy_let_the_mix_wander() {
     );
     // And it is not free: the trades that did it are in the same group of figures.
     assert!(yearly.trades > 0 && hold.trades == 0);
+}
+
+/// Scenarios, through the request path: what a scenario inherits, what it may
+/// change, and what it is refused.
+#[test]
+fn scenarios_inherit_what_they_do_not_set() {
+    use std::collections::HashMap;
+    use xfina_labs_engine::portfolio::scenarios::{self, Scenario, ScenarioRequest};
+
+    let mut files = Files(HashMap::new());
+    let (fast_n, fast_b, _) = nse_year("NIFTY 50", 2020, 1000.0, 0.004);
+    let (flat_n, flat_b, _) = nse_year("NIFTY NEXT 50", 2020, 1000.0, 0.0);
+    let fast = vec![read(&mut files, &fast_n, &fast_b)];
+    let flat = vec![read(&mut files, &flat_n, &flat_b)];
+
+    let asset = |name: &str, weight: f64, f: Vec<String>| AssetRequest {
+        name: name.into(),
+        id: None,
+        weight,
+        files: f,
+        currency: Some("INR".into()),
+        tax_class: Some("equity-in".into()),
+    };
+    let base = RunRequest {
+        assets: vec![
+            asset("Nifty 50", 50.0, fast),
+            asset("Nifty Next 50", 50.0, flat),
+        ],
+        plan: plan(1_000_000.0, 0.0),
+        strategies: vec![Strategy::Hold],
+        period: Period { from: "2020-01-01".into(), to: "2020-12-31".into() },
+        fx: vec![],
+        cpi: vec![],
+        risk_free: 0.0,
+        inflation: 0.0,
+    };
+
+    // No scenarios at all still produces a table, so a caller never branches.
+    let only_base = scenarios::compute_scenarios(
+        &ScenarioRequest { base: base.clone(), scenarios: vec![] },
+        &files,
+    )
+    .expect("the base alone");
+    assert_eq!(only_base.comparison.len(), 1);
+    assert_eq!(only_base.comparison[0].scenario, "Base");
+    assert_eq!(only_base.assets, vec!["Nifty 50", "Nifty Next 50"]);
+
+    // A partial allocation: the asset left out keeps the weight it had, and the
+    // row reports the mix as it actually ran rather than as it was written.
+    let partial = Scenario {
+        name: "All in".into(),
+        allocation: Some(HashMap::from([("Nifty 50".to_string(), 150.0)])),
+        strategies: None,
+        plan: None,
+    };
+    let out = scenarios::compute_scenarios(
+        &ScenarioRequest { base: base.clone(), scenarios: vec![partial] },
+        &files,
+    )
+    .expect("the partial allocation");
+    assert_eq!(out.comparison[0].allocation, vec![75.0, 25.0], "150 and an inherited 50 normalise to 75/25");
+    // It inherited the base's single strategy without being told to.
+    assert_eq!(out.comparison.len(), 1);
+
+    // A weight for an asset the portfolio does not hold is an error, not a
+    // silent no-op: a typo in a sweep would otherwise read as a finding.
+    let typo = Scenario {
+        name: "Typo".into(),
+        allocation: Some(HashMap::from([("Nifty 500".to_string(), 50.0)])),
+        strategies: None,
+        plan: None,
+    };
+    let err = scenarios::compute_scenarios(
+        &ScenarioRequest { base, scenarios: vec![typo] },
+        &files,
+    )
+    .expect_err("a weight for an asset that is not held");
+    assert!(err.contains("Nifty 500") && err.contains("Nifty 50"), "{err}");
 }

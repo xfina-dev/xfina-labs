@@ -20,7 +20,12 @@ use std::process::ExitCode;
 
 use xfina::models::PriceSeries;
 use xfina_labs_engine::files::{self, ReadOptions};
-use xfina_labs_engine::portfolio::{self, model::RunRequest, SeriesSource};
+use xfina_labs_engine::portfolio::{
+    self,
+    model::RunRequest,
+    scenarios::{self, ScenarioRequest},
+    SeriesSource,
+};
 
 const USAGE: &str = "\
 xfina-portfolio -- the Portfolio Engine, without a browser
@@ -29,6 +34,13 @@ xfina-portfolio -- the Portfolio Engine, without a browser
   run <request.json> [--data DIR]  run a backtest and print the result
       --json                       the whole result as JSON, as the page receives it
       --table                      a summary per strategy (the default)
+  sweep <request.json> [--data DIR]  run many mixes over the same history
+      --step N                     weights in steps of N% (default 10)
+      --out FILE                   write the comparison as CSV (default: stdout)
+
+A sweep file holding `base` and `scenarios` is run as written. One holding a
+plain request has every mix in --step increments generated from its assets:
+two assets in tens is 11 runs, three is 66, four is 286.
 
 A request names its files by id. The ids are paths relative to --data (default:
 the request file's own directory), so a request is portable if its paths are.";
@@ -50,6 +62,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("verify") => verify(&args[1..]),
         Some("run") => run(&args[1..]),
+        Some("sweep") => sweep(&args[1..]),
         Some("-h") | Some("--help") | None => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -160,30 +173,12 @@ fn run(args: &[String]) -> Result<(), String> {
         .ok_or("run needs a request file.")?;
     let path = Path::new(path);
     let as_json = args.iter().any(|a| a == "--json");
-    let data = match args.iter().position(|a| a == "--data") {
-        Some(i) => PathBuf::from(args.get(i + 1).ok_or("--data needs a directory.")?),
-        // A request with no --data reads its files beside itself, which makes a
-        // request and its data one thing that can be moved together.
-        None => path.parent().unwrap_or(Path::new(".")).to_path_buf(),
-    };
 
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let request: RunRequest =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
 
-    // Every file the request names, read once however many assets share it.
-    let mut source = FileSource::default();
-    // Only the assets name files. `fx` and `cpi` are carried in the request as
-    // (date, value) pairs, exactly as the page sends them, so a dollar-quoted
-    // asset needs its USD/INR pairs written into the request itself.
-    let mut wanted: Vec<&String> = request.assets.iter().flat_map(|a| &a.files).collect();
-    wanted.sort();
-    wanted.dedup();
-    for id in wanted {
-        let (series, _) = read_one(&data.join(id))?;
-        source.series.insert(id.clone(), series);
-    }
-
+    let source = source_for(&request, args, path)?;
     let out = portfolio::run(&request, &source)?;
 
     if as_json {
@@ -220,6 +215,123 @@ fn run(args: &[String]) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Every file a request names, read once however many assets or scenarios share
+/// it. A sweep of three hundred runs reads each file exactly as a single run
+/// does, which is also what makes the two comparable.
+fn source_for(request: &RunRequest, args: &[String], path: &Path) -> Result<FileSource, String> {
+    let data = match args.iter().position(|a| a == "--data") {
+        Some(i) => PathBuf::from(args.get(i + 1).ok_or("--data needs a directory.")?),
+        // A request with no --data reads its files beside itself, which makes a
+        // request and its data one thing that can be moved together.
+        None => path.parent().unwrap_or(Path::new(".")).to_path_buf(),
+    };
+    // Only the assets name files. `fx` and `cpi` are carried in the request as
+    // (date, value) pairs, exactly as the page sends them, so a dollar-quoted
+    // asset needs its USD/INR pairs written into the request itself.
+    let mut wanted: Vec<&String> = request.assets.iter().flat_map(|a| &a.files).collect();
+    wanted.sort();
+    wanted.dedup();
+
+    let mut source = FileSource::default();
+    for id in wanted {
+        let (series, _) = read_one(&data.join(id))?;
+        source.series.insert(id.clone(), series);
+    }
+    Ok(source)
+}
+
+fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1))
+}
+
+/// Many mixes over one history.
+///
+/// The file is either a scenario request, written out by hand, or a plain run
+/// request whose assets a grid is generated over. The second is the one worth
+/// having: it turns "how do these behave together" into every mix at a given
+/// coarseness, which is not a question anybody answers by hand.
+fn sweep(args: &[String]) -> Result<(), String> {
+    let path = args
+        .iter()
+        .find(|a| !a.starts_with("--"))
+        .ok_or("sweep needs a request file.")?;
+    let path = Path::new(path);
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let raw: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+
+    let request: ScenarioRequest = if raw.get("base").is_some() {
+        serde_json::from_value(raw).map_err(|e| format!("{}: {e}", path.display()))?
+    } else {
+        let base: RunRequest =
+            serde_json::from_value(raw).map_err(|e| format!("{}: {e}", path.display()))?;
+        let step: u32 = match flag(args, "--step") {
+            Some(v) => v.parse().map_err(|_| format!("--step {v} is not a number."))?,
+            None => 10,
+        };
+        let names: Vec<String> = base.assets.iter().map(|a| a.name.clone()).collect();
+        let keys: Vec<String> = base
+            .assets
+            .iter()
+            .map(|a| a.id.clone().unwrap_or_else(|| a.name.clone()))
+            .collect();
+        let scenarios = scenarios::allocation_grid(names.len(), step)?
+            .into_iter()
+            .map(|mix| scenarios::Scenario {
+                name: scenarios::grid_name(&names, &mix),
+                allocation: Some(keys.iter().cloned().zip(mix).collect()),
+                strategies: None,
+                plan: None,
+            })
+            .collect();
+        ScenarioRequest { base, scenarios }
+    };
+
+    let source = source_for(&request.base, args, path)?;
+    eprintln!(
+        "{} scenarios x {} strategies ...",
+        request.scenarios.len().max(1),
+        request.base.strategies.len(),
+    );
+    let out = scenarios::compute_scenarios(&request, &source)?;
+
+    let mut csv = String::new();
+    csv.push_str("scenario,strategy,");
+    for name in &out.assets {
+        csv.push_str(&format!("{},", csv_field(name)));
+    }
+    csv.push_str("final,postTax,invested,xirr,twr,vol,mdd,sharpe,driftAvg,driftMax,taxesPaid,turnover,trades\n");
+    for r in &out.comparison {
+        csv.push_str(&format!("{},{},", csv_field(&r.scenario), csv_field(&r.strategy)));
+        for w in &r.allocation {
+            csv.push_str(&format!("{w},"));
+        }
+        csv.push_str(&format!(
+            "{:.2},{:.2},{:.2},{:.6},{:.6},{:.6},{:.6},{:.4},{:.6},{:.6},{:.2},{:.6},{}\n",
+            r.r#final, r.post_tax, r.invested, r.xirr, r.twr, r.vol, r.mdd, r.sharpe,
+            r.drift_avg, r.drift_max, r.taxes_paid, r.turnover, r.trades,
+        ));
+    }
+
+    match flag(args, "--out") {
+        Some(out_path) => {
+            std::fs::write(out_path, &csv).map_err(|e| format!("{out_path}: {e}"))?;
+            eprintln!("{} rows written to {out_path}", out.comparison.len());
+        }
+        None => print!("{csv}"),
+    }
+    Ok(())
+}
+
+/// A field that may hold a comma, since an asset mix's name is full of them.
+fn csv_field(s: &str) -> String {
+    if s.contains([',', '"', '\n']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
 }
 
 /// Indian digit grouping, because every figure this prints is in rupees and

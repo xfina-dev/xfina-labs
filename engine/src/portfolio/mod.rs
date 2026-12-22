@@ -18,6 +18,7 @@ pub mod metrics;
 pub mod model;
 pub mod plan;
 pub mod sim;
+pub mod scenarios;
 pub mod tax;
 
 use std::collections::BTreeMap;

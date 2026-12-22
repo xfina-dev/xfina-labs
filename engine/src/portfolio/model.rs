@@ -99,8 +99,6 @@ pub struct PlanRequest {
     #[serde(default)]
     pub salary_curve: Option<String>,
     #[serde(default)]
-    pub tax_rate: f64,
-    #[serde(default)]
     pub rate_start: f64,
     #[serde(default)]
     pub rate_end: f64,
