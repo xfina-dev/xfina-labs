@@ -244,3 +244,67 @@ fn a_cpi_series_sets_the_runs_inflation() {
     assert!(r.twr_real < r.twr);
     assert!(r.xirr_real < r.xirr);
 }
+
+/// Drift, through the whole request path, and the one behaviour that makes the number worth
+/// reporting: rebalancing holds a portfolio nearer its targets than leaving it alone does.
+///
+/// Two assets at 50/50, one climbing fast and the other flat. Buy and hold lets the fast one
+/// take over; a yearly rebalance keeps pulling it back. Both run on the same prices, so the
+/// difference in the figures is the strategy and nothing else.
+#[test]
+fn drift_measures_how_far_a_strategy_let_the_mix_wander() {
+    let mut files = Files(HashMap::new());
+    let (fast_n, fast_b, _) = nse_year("NIFTY 50", 2020, 1000.0, 0.004);
+    let (flat_n, flat_b, _) = nse_year("NIFTY NEXT 50", 2020, 1000.0, 0.0);
+    let (fast2_n, fast2_b, _) = nse_year("NIFTY 50", 2021, 2800.0, 0.004);
+    let (flat2_n, flat2_b, _) = nse_year("NIFTY NEXT 50", 2021, 1000.0, 0.0);
+    let fast = vec![read(&mut files, &fast_n, &fast_b), read(&mut files, &fast2_n, &fast2_b)];
+    let flat = vec![read(&mut files, &flat_n, &flat_b), read(&mut files, &flat2_n, &flat2_b)];
+
+    let request = RunRequest {
+        assets: vec![
+            AssetRequest {
+                name: "Nifty 50".into(),
+                id: None,
+                weight: 50.0,
+                files: fast,
+                currency: Some("INR".into()),
+                tax_class: Some("equity-in".into()),
+            },
+            AssetRequest {
+                name: "Nifty Next 50".into(),
+                id: None,
+                weight: 50.0,
+                files: flat,
+                currency: Some("INR".into()),
+                tax_class: Some("equity-in".into()),
+            },
+        ],
+        plan: plan(1_000_000.0, 0.0),
+        strategies: vec![Strategy::Hold, Strategy::Calendar { frequency: "Annual".into(), month: "January".into() }],
+        period: Period { from: "2020-01-01".into(), to: "2021-12-31".into() },
+        fx: vec![],
+        cpi: vec![],
+        risk_free: 0.0,
+        inflation: 0.0,
+    };
+    let out = portfolio::run(&request, &files).expect("the run");
+    let hold = &out.results[0];
+    let yearly = &out.results[1];
+
+    // Left alone, the fast asset runs away with the portfolio.
+    assert!(hold.drift_avg > 0.05, "buy and hold barely drifted: {}", hold.drift_avg);
+    // The worst month is at least the typical one, by definition, and here strictly past it:
+    // drift under buy-and-hold only grows, so the end is the worst of it.
+    assert!(hold.drift_max > hold.drift_avg, "{} vs {}", hold.drift_max, hold.drift_avg);
+
+    // Rebalancing is what the number is for: the same prices, held nearer the plan.
+    assert!(
+        yearly.drift_avg < hold.drift_avg,
+        "a yearly rebalance drifted {} against buy-and-hold's {}",
+        yearly.drift_avg,
+        hold.drift_avg
+    );
+    // And it is not free: the trades that did it are in the same group of figures.
+    assert!(yearly.trades > 0 && hold.trades == 0);
+}

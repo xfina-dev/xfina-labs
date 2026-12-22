@@ -249,6 +249,12 @@ pub struct StrategyResult {
     pub mdd_real: f64,
     pub episodes_real: Vec<Episode>,
 
+    /// How far the portfolio sat from its target weights: the drift it typically carried,
+    /// weighted by what it was worth at the time, and the worst single month. Both are a share
+    /// of the portfolio, in the units the perpetual strategy's own limits are written in.
+    pub drift_avg: f64,
+    pub drift_max: f64,
+
     pub turnover: f64,
     pub trades: usize,
     /// Month indices a sale happened in.

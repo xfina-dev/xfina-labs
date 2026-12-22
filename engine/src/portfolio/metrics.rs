@@ -14,6 +14,8 @@ use crate::portfolio::sim::{self, SimOut};
 
 pub struct Context<'a> {
     pub contribution: &'a [f64],
+    /// The target weights the run was asked for, summing to 1. Drift is measured against these.
+    pub targets: &'a [f64],
     pub invested: &'a [f64],
     pub invested_today: &'a [f64],
     pub to_today: &'a [f64],
@@ -23,7 +25,51 @@ pub struct Context<'a> {
     pub risk_free: f64,
 }
 
+/// How far the portfolio sat from its target weights, as two numbers: the drift it typically
+/// carried, and the worst month of it.
+///
+/// A month's drift is half the sum of the distances from target, which is the same thing as
+/// the sum of the overweights -- the share of the portfolio sitting in the wrong asset. It is
+/// the measure the perpetual strategy's own limits are written in, so a reported figure and
+/// the dial that controls it speak the same units.
+///
+/// The average is weighted by what the portfolio was worth, not by months. A run of fifty
+/// years built out of monthly contributions holds a few percent of its final value for the
+/// first twenty: counting those months equally would score a strategy on the stretch where
+/// almost nothing was at stake. This asks how far off the plan the *money* was.
+///
+/// Months with nothing in them are left out of both. The simulation reports zero weights
+/// before the first rupee goes in, and read as an allocation that is every asset at its full
+/// target below -- a drift of 0.5 out of nowhere. Value-weighting already ignores those, but
+/// the worst month would otherwise pick one up.
+fn drift_of(weights: &[Vec<f64>], value: &[f64], targets: &[f64]) -> (f64, f64) {
+    let mut weighted = 0.0;
+    let mut total_value = 0.0;
+    let mut worst: f64 = 0.0;
+    for (m, w) in weights.iter().enumerate() {
+        let v = value.get(m).copied().unwrap_or(0.0);
+        if v <= 0.0 {
+            continue;
+        }
+        let d: f64 = w
+            .iter()
+            .enumerate()
+            .map(|(k, wi)| (wi - targets.get(k).copied().unwrap_or(0.0)).abs())
+            .sum::<f64>()
+            / 2.0;
+        weighted += d * v;
+        total_value += v;
+        worst = worst.max(d);
+    }
+    if total_value > 0.0 {
+        (weighted / total_value, worst)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
 pub fn describe(strategy: &Strategy, out: SimOut, ctx: &Context<'_>) -> StrategyResult {
+    let (drift_avg, drift_max) = drift_of(&out.weights, &out.value, ctx.targets);
     let last = ctx.months - 1;
     let value = out.value;
     let final_value = value[last];
@@ -131,6 +177,8 @@ pub fn describe(strategy: &Strategy, out: SimOut, ctx: &Context<'_>) -> Strategy
         mdd,
         drawdown_real,
         mdd_real,
+        drift_avg,
+        drift_max,
         turnover: out.turnover,
         trades: out.trades,
         rebalances: out.rebalances,
@@ -249,5 +297,62 @@ fn name_of(strategy: &Strategy) -> String {
             min_drift,
             ..
         } => format!("Perpetual rebalance · {max_drift}% → {min_drift}%"),
+    }
+}
+
+#[cfg(test)]
+mod drift_tests {
+    use super::drift_of;
+
+    const HALF: [f64; 2] = [0.5, 0.5];
+
+    /// A portfolio sitting exactly on target has no drift, however long it is held.
+    #[test]
+    fn on_target_is_zero() {
+        let w = vec![vec![0.5, 0.5]; 12];
+        let (avg, max) = drift_of(&w, &[100.0; 12], &HALF);
+        assert_eq!((avg, max), (0.0, 0.0));
+    }
+
+    /// Drift is half the sum of the distances, which is the share sitting in the wrong asset:
+    /// 60/40 against a 50/50 target is 10% out of place, not 20%.
+    #[test]
+    fn drift_is_the_share_in_the_wrong_asset() {
+        let (avg, max) = drift_of(&[vec![0.6, 0.4]], &[100.0], &HALF);
+        assert!((avg - 0.1).abs() < 1e-12, "{avg}");
+        assert!((max - 0.1).abs() < 1e-12);
+    }
+
+    /// The average follows the money, not the months. Twelve months of heavy drift on almost
+    /// nothing, then one month on the whole portfolio: a monthly mean would call this badly
+    /// drifted, when nearly every rupee it held was on target.
+    #[test]
+    fn the_average_follows_the_money() {
+        let mut w = vec![vec![0.9, 0.1]; 12];
+        w.push(vec![0.5, 0.5]);
+        let mut v = vec![1.0; 12];
+        v.push(10_000.0);
+        let (avg, max) = drift_of(&w, &v, &HALF);
+        let monthly_mean = 12.0 * 0.4 / 13.0;
+        assert!(avg < 0.01, "value-weighted: {avg}");
+        assert!(monthly_mean > 0.36, "a monthly mean would have said {monthly_mean}");
+        // The worst month is still reported in full: the average is weighted, the maximum is not.
+        assert!((max - 0.4).abs() < 1e-12, "{max}");
+    }
+
+    /// Months before the first rupee goes in hold nothing. The simulation reports zero weights
+    /// for them, which read as an allocation would be every asset at its full target below --
+    /// a drift of 0.5 from a portfolio that does not exist yet.
+    #[test]
+    fn empty_months_count_for_nothing() {
+        let w = vec![vec![0.0, 0.0], vec![0.0, 0.0], vec![0.5, 0.5]];
+        let (avg, max) = drift_of(&w, &[0.0, 0.0, 100.0], &HALF);
+        assert_eq!((avg, max), (0.0, 0.0), "an empty month leaked into the figures");
+    }
+
+    /// A run that never held anything has no drift to report, rather than a division by zero.
+    #[test]
+    fn a_run_that_held_nothing_is_zero() {
+        assert_eq!(drift_of(&[vec![0.0, 0.0]], &[0.0], &HALF), (0.0, 0.0));
     }
 }

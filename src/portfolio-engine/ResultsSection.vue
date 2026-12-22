@@ -141,6 +141,8 @@ function groupsFor(t) {
       ['Calmar', (r) => (t ? r.calmarReal : r.calmar), (v) => v.toFixed(2), 'high'],
     ] },
     { title: 'Rebalancing', rows: [
+      ['Drift · typical', (r) => r.driftAvg ?? null, drift, 'low'],
+      ['Drift · worst month', (r) => r.driftMax ?? null, drift, 'low'],
       ['Tax paid on rebalancing', (r) => (t ? r.taxesPaidToday : r.taxesPaid), inr, 'low'],
       ['Turnover', (r) => r.turnover, (v) => `${pct(v)} a year`, 'low'],
       ['Trades (sales)', (r) => r.trades, String, 'low'],
@@ -227,6 +229,8 @@ const strategyRows = computed(() => {
 // Returns and risks: the comparison's groups and rows for this one result, with a note under some figures and the
 // definitions on hover. Final value and post tax are the figures that matter most, so they are bold.
 const NOTES = {
+  'Drift · typical': { title: 'How much of the portfolio sat in the wrong asset, on average: half the distance from the target weights, summed. Weighted by what the portfolio was worth at the time, so the early months, when it held almost nothing, do not count for as much as the late ones.' },
+  'Drift · worst month': { title: 'The furthest it ever got from its targets, in any one month. The typical figure hides this: drift that climbs steadily and drift that is corrected every year can average the same.' },
   'XIRR · your money': { title: 'The return on your rupees, given when each one went in: the lumpsum, every monthly investment and its yearly hike. It changes with the contribution plan.' },
   'CAGR · the portfolio': { title: '₹1 in this asset mix and strategy over the run, with nothing added after: the figure to set against an index\'s CAGR. The contributions don\'t change it.' },
   // A run can have no drawdown episode at all: a cash-like series -- an overnight
@@ -244,6 +248,9 @@ const NOTES = {
   Sortino: { sub: () => 'downside only', title: 'Like Sharpe, but only falls below the risk-free rate count as risk: return above the repo rate per unit of downside volatility.' },
   Calmar: { sub: () => 'CAGR ÷ drawdown', title: 'Return per unit of the worst fall: CAGR divided by the max drawdown, over the whole run.' },
 };
+// A run saved before drift was measured carries no figure, and there is nothing to work one
+// out from after the fact. An em dash says so; a zero would claim it never left its targets.
+const drift = (v) => (v == null ? '—' : pct(v));
 const STRONG = ['Final value', 'Post tax, if sold at the end'];
 const output = computed(() => GROUPS.value.map((g) => ({
   title: g.title,
@@ -336,7 +343,7 @@ const percent = (x) => Number((x * 100).toFixed(2));
 
 function exportOutput() {
   if (outView.value === 'Chart') return downloadPng(outChart.value, `${fileBase.value}-returns-risks.png`, pngTitle('Returns and risks'));
-  downloadCsv(`${fileBase.value}-returns-risks.csv`, [['group', 'metric', 'value', 'shown', 'note'], ...output.value.flatMap((g) => g.rows.map((a) => [g.title, a.label, Math.abs(a.raw) >= 1000 ? rupees(a.raw) : Number(a.raw.toFixed(4)), a.value, a.sub ?? '']))]);
+  downloadCsv(`${fileBase.value}-returns-risks.csv`, [['group', 'metric', 'value', 'shown', 'note'], ...output.value.flatMap((g) => g.rows.map((a) => [g.title, a.label, a.raw == null ? '' : Math.abs(a.raw) >= 1000 ? rupees(a.raw) : Number(a.raw.toFixed(4)), a.value, a.sub ?? '']))]);
 }
 function exportGrowth() {
   const name = `${fileBase.value}-${show.value.toLowerCase()}-${step.value.toLowerCase()}`;

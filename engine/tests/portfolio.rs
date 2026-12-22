@@ -36,9 +36,15 @@ fn grid(months: usize, monthly_return: f64, start: f64) -> Monthly {
     Monthly::sample(&daily, (2020, 1), months, InvestDay::FirstWorking, end).expect("sampled")
 }
 
-fn context<'a>(contribution: &'a [f64], invested: &'a [f64], to_today: &'a [f64]) -> Context<'a> {
+fn context<'a>(
+    contribution: &'a [f64],
+    invested: &'a [f64],
+    to_today: &'a [f64],
+    targets: &'a [f64],
+) -> Context<'a> {
     Context {
         contribution,
+        targets,
         invested,
         invested_today: invested,
         to_today,
@@ -108,7 +114,7 @@ fn one_asset_one_lumpsum_compounds_exactly() {
     let result = metrics::describe(
         &Strategy::Hold,
         out,
-        &context(&contribution, &invested, &to_today),
+        &context(&contribution, &invested, &to_today, &[1.0]),
     );
     // A single lumpsum left alone: the money's return and the portfolio's are
     // the same, and both are 1.01^12 - 1.
@@ -326,7 +332,7 @@ fn a_fall_shows_up_as_a_drawdown_that_recovers() {
     let result = metrics::describe(
         &Strategy::Hold,
         out,
-        &context(&contribution, &invested, &to_today),
+        &context(&contribution, &invested, &to_today, &[1.0]),
     );
     // Two months of −10% compounded is −19%.
     assert!(

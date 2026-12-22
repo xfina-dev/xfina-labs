@@ -7,6 +7,22 @@ live as soon as it lands; the dates below are when it did.
 
 ### Added
 
+- Drift as a figure, not only a chart. Two numbers now sit with the rebalancing results: the
+  drift the portfolio typically carried, and the worst single month of it. A month's drift is
+  half the sum of the distances from the target weights -- the share of the portfolio sitting
+  in the wrong asset -- which is the measure the perpetual strategy's own limits are already
+  written in, so the figure and the dial that controls it speak the same units.
+- The typical figure is weighted by what the portfolio was worth, not by months. A fifty-year
+  run built from monthly contributions holds a few percent of its final value for the first
+  twenty, and counting those months equally would score a strategy on the stretch where almost
+  nothing was at stake. The worst month is reported in full, because an average hides the
+  shape: drift that climbs steadily and drift corrected every year can average the same.
+- They sit above what was paid to control them -- the tax on rebalancing, the turnover, the
+  trades -- on purpose. Drift measures how faithfully a strategy held the plan, not how safe
+  it was, and it is bought with taxable sales. Shown alone it would invite minimising it, which
+  is not the goal; shown over its costs it reads as one side of a trade. Volatility and max
+  drawdown remain the figures for how much the portfolio actually moved.
+
 - Tax follows the current year's rules, and the holding, instead of two flat rates.
   Income tax was a flat 20% of salary somebody had typed; it is the slabs now, on each
   year's salary, with the standard deduction, the 87A rebate and its marginal relief, the

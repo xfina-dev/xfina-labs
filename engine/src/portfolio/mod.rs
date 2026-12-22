@@ -203,6 +203,7 @@ pub fn run(request: &RunRequest, source: &dyn SeriesSource) -> Result<RunResult,
                 out,
                 &metrics::Context {
                     contribution: &contribution,
+                    targets: &targets,
                     invested: &invested,
                     invested_today: &invested_today,
                     to_today: &to_today,
