@@ -127,9 +127,16 @@ export const startYearOf = (rows, fallback) => (rows.length ? Number(rows[0].lab
 // is far from its targets, and must not read as 0% drift, which would make the
 // one row with no allocation at all look like the best-behaved row in the
 // table.
-export function driftRows(rows, targets) {
-  return rows.map((r) => {
-    const drift = r.w.map((w, k) => w - (targets[k] ?? 0));
-    return { label: r.label, month: r.month, drift, total: drift.reduce((a, d) => a + Math.abs(d), 0) / 2 };
-  });
+// Per asset, how far above or below its target it sat; and the total, which is the engine's own figure for that
+// month rather than a second reading of it. The total used to be worked out here as half the sum of the
+// distances, the same formula the engine uses for the average and worst-month figures printed above the chart.
+// Two statements of one definition is how a chart and the number over it come to disagree, so there is one: the
+// per-asset rows are a subtraction nobody can define differently, the total comes from `res.drift`.
+export function driftRows(rows, targets, drift = []) {
+  return rows.map((r) => ({
+    label: r.label,
+    month: r.month,
+    drift: r.w.map((w, k) => w - (targets[k] ?? 0)),
+    total: drift[r.month] ?? 0,
+  }));
 }

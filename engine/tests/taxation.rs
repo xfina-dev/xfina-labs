@@ -199,3 +199,48 @@ fn irish_gold_is_taxed_as_debt() {
     let etf = gain_of_ten_lakh(121, "gold-listed");
     assert!((ten_years - etf - (SLAB - 0.125) * 10.0 * LAKH).abs() < 2.0, "{}", ten_years - etf);
 }
+
+/// Every instrument in the catalogue, against the rules. This walked the tree from the page's
+/// own test while the page had its own copy of the rules; the rules are the engine's alone
+/// now, so the walk is here. It is the check that the rules cover what is actually in the
+/// catalogue rather than what they were written against: a dataset added later that falls
+/// outside them fails this rather than landing in Indian equity by default.
+#[test]
+fn every_catalogue_instrument_falls_into_a_known_class() {
+    use std::collections::BTreeMap;
+    use xfina_labs_engine::portfolio::tax::{class_labels, class_of};
+
+    let text = std::fs::read_to_string("../src/portfolio-engine/tree.json")
+        .expect("the generated catalogue");
+    let tree: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    let labels = class_labels();
+
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut total = 0;
+    for node in tree["nodes"].as_array().expect("nodes") {
+        let str_of = |k: &str| node[k].as_str().unwrap_or("").to_string();
+        let listing = node["listing"].as_str().map(String::from);
+        let class = class_of(
+            &str_of("class"),
+            &str_of("region"),
+            &str_of("vehicle"),
+            listing.as_deref(),
+        );
+        assert!(
+            labels.iter().any(|(k, _)| *k == class),
+            "{}/{}/{} fell outside the rules",
+            str_of("region"),
+            str_of("class"),
+            str_of("vehicle"),
+        );
+        let held = node["instruments"].as_array().map_or(0, |i| i.len());
+        *counts.entry(class).or_default() += held;
+        total += held;
+    }
+
+    assert_eq!(total, 121, "the catalogue changed size: check the split still reads right");
+    assert_eq!(counts["equity-in"], 40);
+    assert_eq!(counts["other"], 55);
+    assert_eq!(counts["debt"], 22);
+    assert_eq!(counts["gold-listed"], 4);
+}

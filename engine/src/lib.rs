@@ -247,6 +247,104 @@ pub fn read_file(bytes: &[u8], options: JsValue) -> Result<JsValue, JsValue> {
     to_js(&serde_json::json!(files::FileReport { id, ..report }))
 }
 
+/// One row per contribution year, exactly as the Plan Investments step draws it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlanRow {
+    year: usize,
+    /// `YYYY-MM` of the year's first contribution month.
+    from: String,
+    salary_year: f64,
+    /// The month's share of it, before tax.
+    salary: f64,
+    /// The month's share of the year's income tax.
+    tax: f64,
+    rate: f64,
+    monthly: f64,
+    /// What is left to spend each month.
+    spent: f64,
+}
+
+fn months_between(from: &str, to: &str) -> Result<usize, String> {
+    let part = |m: &str, what: &str| -> Result<(i32, i32), String> {
+        let year: i32 = m.get(0..4).and_then(|y| y.parse().ok())
+            .ok_or_else(|| format!("{what} '{m}' is not a YYYY-MM month."))?;
+        let month: i32 = m.get(5..7).and_then(|x| x.parse().ok())
+            .ok_or_else(|| format!("{what} '{m}' is not a YYYY-MM month."))?;
+        Ok((year, month))
+    };
+    let (y0, m0) = part(from, "Contribution start")?;
+    let (y1, m1) = part(to, "Contribution end")?;
+    Ok((((y1 - y0) * 12 + m1 - m0 + 1).max(1)) as usize)
+}
+
+/// The contribution plan, worked out the way a run works it out.
+///
+/// The page drew this with its own copy of the salary curves and the tax slabs, which meant
+/// two implementations of one set of rules and a fixture to stop them drifting. There is one
+/// now, and this is how the page reaches it.
+#[wasm_bindgen(js_name = planRows)]
+pub fn plan_rows(plan: JsValue) -> Result<JsValue, JsValue> {
+    let p: portfolio::model::PlanRequest = from_js(plan)?;
+    let months = months_between(&p.start_month, &p.end_month).map_err(|e| JsValue::from_str(&e))?;
+    let built = portfolio::plan::Plan::build(&p, months);
+    let (y0, m0) = (
+        p.start_month[0..4].parse::<i32>().unwrap_or(0),
+        p.start_month[5..7].parse::<i32>().unwrap_or(1),
+    );
+
+    let rows: Vec<PlanRow> = built
+        .years
+        .iter()
+        .enumerate()
+        .map(|(y, row)| {
+            let first = m0 - 1 + 12 * y as i32;
+            PlanRow {
+                year: y,
+                from: format!("{}-{:02}", y0 + first / 12, first % 12 + 1),
+                salary_year: row.salary_year,
+                salary: row.salary_year / 12.0,
+                tax: row.tax_year / 12.0,
+                rate: row.rate,
+                monthly: row.monthly,
+                spent: (row.salary_year - row.tax_year) / 12.0 - row.monthly,
+            }
+        })
+        .collect();
+    to_js(&serde_json::json!(rows))
+}
+
+/// The salary the plan ends at, and the growth that gets it there: one of the two is entered
+/// and the other follows, which is why it is worked out rather than read.
+#[wasm_bindgen(js_name = salarySpan)]
+pub fn salary_span(plan: JsValue) -> Result<JsValue, JsValue> {
+    let p: portfolio::model::PlanRequest = from_js(plan)?;
+    let months = months_between(&p.start_month, &p.end_month).map_err(|e| JsValue::from_str(&e))?;
+    let built = portfolio::plan::Plan::build(&p, months);
+    to_js(&serde_json::json!({ "end": built.salary_end, "growth": built.salary_growth }))
+}
+
+/// What a year's salary pays in income tax, under the current year's rules.
+#[wasm_bindgen(js_name = incomeTax)]
+pub fn income_tax(salary_year: f64) -> f64 {
+    portfolio::tax::income_tax(salary_year)
+}
+
+/// Which tax class a holding is in. `listing` may be empty where it is not known.
+#[wasm_bindgen(js_name = taxClass)]
+pub fn tax_class(cls: &str, region: &str, vehicle: &str, listing: &str) -> String {
+    let listing = if listing.is_empty() { None } else { Some(listing) };
+    portfolio::tax::class_of(cls, region, vehicle, listing).to_string()
+}
+
+/// Every tax class and what it means, for the assumptions panel.
+#[wasm_bindgen(js_name = taxClassLabels)]
+pub fn tax_class_labels() -> Result<JsValue, JsValue> {
+    let map: std::collections::BTreeMap<&str, &str> =
+        portfolio::tax::class_labels().into_iter().collect();
+    to_js(&serde_json::json!(map))
+}
+
 /// Forgets one imported file.
 /// The stitched series a set of files makes, as `date,value` CSV.
 ///

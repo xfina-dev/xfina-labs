@@ -9,7 +9,9 @@
 //
 // Everything runs in this tab. The files a user imports are read here, the
 // parsed series stay inside the module, and nothing is uploaded.
-import init, { readFile as wasmReadFile, dropFile, clearFiles, fileCsv, seriesCsv, run as wasmRun, version } from './engine-pkg/engine.js';
+import init, { readFile as wasmReadFile, dropFile, clearFiles, fileCsv, seriesCsv, run as wasmRun, version,
+  planRows as wasmPlanRows, salarySpan as wasmSalarySpan, incomeTax as wasmIncomeTax,
+  taxClass as wasmTaxClass, taxClassLabels as wasmTaxClassLabels } from './engine-pkg/engine.js';
 
 /// What the module was built from, for the footer and the exported JSON, and
 /// for telling a stored reading of a file apart from what this build would
@@ -19,11 +21,16 @@ export const versions = { engine: null, xfina: null, xfingine: null, engineApi: 
 
 let loading = null;
 let ready = false;
-// The module is a megabyte of WebAssembly, so it is fetched on first use rather
-// than with the page. Nothing loads it to draw: the import table and the run
-// history come back from storage on their own (imports.js, store.js), and the
-// module is fetched when a file's bytes have to be parsed -- an import, or a
-// run that needs a series it does not hold.
+// The module used to be fetched on first use, because it is a megabyte and
+// nothing needed it to draw. That stopped being true: the Plan step's own
+// figures are the engine's salary curves and tax slabs, and the page had a
+// second copy of both to avoid waiting for this. Two implementations of one set
+// of rules is worse than a megabyte, so the page waits for the module once,
+// before it mounts, and there is one implementation of everything.
+//
+// Everything the module exports is an ordinary synchronous call once this has
+// resolved. Only the loading is asynchronous, which is why waiting for it once
+// at the entry point costs the page nothing afterwards.
 export function engineReady() {
   // The versions are filled here, not by each caller: anything that waits for
   // the module can then ask what it is, and `versions` is never half-set.
@@ -95,3 +102,25 @@ export function parsePoints(text) {
   }
   return out;
 }
+
+// -----------------------------------------------------------------------------
+// The engine's own arithmetic, for the figures the page draws before a run
+// -----------------------------------------------------------------------------
+//
+// These are synchronous, and may only be called once `engineReady()` has
+// resolved -- which `portfolio-engine/main.js` waits for before mounting, so by
+// the time anything renders they are safe. They exist so that `plan.js` and
+// `tax.js` have no arithmetic of their own.
+
+/// One row per contribution year: the salary, the tax on it, the savings rate
+/// and what goes in each month.
+export const planRows = (plan) => wasmPlanRows(plan);
+/// The salary the plan ends at, and the growth that gets it there.
+export const salarySpan = (plan) => wasmSalarySpan(plan);
+/// What a year's salary pays in income tax, under the current year's rules.
+export const incomeTax = (salaryYear) => wasmIncomeTax(salaryYear);
+/// Which tax class a holding is in. An unknown listing is passed as empty.
+export const taxClass = (cls, region, vehicle, listing) =>
+  wasmTaxClass(cls ?? '', region ?? '', vehicle ?? '', listing ?? '');
+/// Every class and what it means, for the assumptions panel.
+export const taxClassLabels = () => wasmTaxClassLabels();

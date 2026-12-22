@@ -252,6 +252,10 @@ pub struct StrategyResult {
     /// of the portfolio, in the units the perpetual strategy's own limits are written in.
     pub drift_avg: f64,
     pub drift_max: f64,
+    /// That same drift, month by month: the share of the portfolio sitting in the wrong asset.
+    /// The page charts it and must not work it out again -- two definitions of one measure is
+    /// how a chart and the figure above it come to disagree.
+    pub drift: Vec<f64>,
 
     pub turnover: f64,
     pub trades: usize,

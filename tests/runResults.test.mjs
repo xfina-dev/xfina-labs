@@ -39,21 +39,24 @@ test('a year end before the first contribution carries no allocation row', () =>
   }
 });
 
-test('nothing held is never 0% drift', () => {
-  // The row straight from the engine, as it would have been passed through.
-  const nothing = driftRows([{ label: '2009', month: 11, w: TARGETS.map(() => 0) }], TARGETS);
-  assert.deepEqual(nothing[0].drift, TARGETS.map((t) => -t));
-  assert.equal(nothing[0].total, 0.5, 'a portfolio holding nothing is 50% drift by the half-sum, not 0%');
-  assert.ok(nothing[0].total > 0, 'a row holding nothing must not read as no drift');
+test('a row reports each asset against its target, and takes the total from the engine', () => {
+  // The per-asset figures are a subtraction and are worked out here. The total is not: it is the
+  // engine's own figure for that month, the same one the typical and worst-month figures printed
+  // above the chart are taken from. What the total means (half the sum of the distances, which is
+  // the share sitting in the wrong asset) is tested in `metrics.rs`, where it is defined.
+  const targets = [0.5, 0.3, 0.2];
+  const [row] = driftRows([{ label: '2012', month: 47, w: [0.56, 0.26, 0.18] }], targets, { 47: 0.06 });
+  assert.deepEqual(row.drift.map((d) => Number(d.toFixed(10))), [0.06, -0.04, -0.02]);
+  assert.equal(row.total, 0.06);
 });
 
-test('total drift is the sum of the overweights when the weights total 100%', () => {
-  const targets = [0.5, 0.3, 0.2];
-  const w = [0.56, 0.26, 0.18];
-  const [row] = driftRows([{ label: '2012', month: 47, w }], targets);
-  const over = row.drift.filter((d) => d > 0).reduce((a, d) => a + d, 0);
-  assert.ok(Math.abs(row.total - over) < 1e-12, `${row.total} should equal the overweights ${over}`);
-  assert.ok(Math.abs(row.total - 0.06) < 1e-12);
+test('a month the engine said nothing about reads as no drift, not as a missing value', () => {
+  // A chart row with `undefined` for its height draws nothing and takes the axis with it, so an
+  // absent month is zero. The engine reports zero for the months before the first rupee goes in,
+  // and `weightRows` drops those rows anyway, so in practice this is belt and braces.
+  const [row] = driftRows([{ label: '2009', month: 11, w: TARGETS.map(() => 0) }], TARGETS, []);
+  assert.deepEqual(row.drift, TARGETS.map((t) => -t));
+  assert.equal(row.total, 0);
 });
 
 test('a run that never invests has no allocation to show at all', () => {

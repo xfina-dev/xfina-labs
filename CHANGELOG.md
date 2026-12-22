@@ -5,6 +5,32 @@ live as soon as it lands; the dates below are when it did.
 
 ## Unreleased
 
+### Changed
+
+- One implementation of every number. The page carried its own copy of the salary curves, the
+  income-tax slabs and the tax-class rules, so that the Plan step could draw without waiting
+  for a megabyte of WebAssembly. That copy is gone. `plan.js` and `tax.js` hold no arithmetic
+  at all now; they forward to `engine/src/portfolio/`, and between them they went from 199
+  lines to 78.
+- The engine is loaded before the page mounts rather than on first use. Everything it exports
+  is an ordinary synchronous call once loading has finished, so waiting for it once in
+  `portfolio-engine/main.js` left every call site unchanged.
+- The classification rules moved into `tax.rs` beside the table of rates they feed, where they
+  belonged: the rules and the rates could previously disagree, in different languages.
+- The drift chart takes its total from the engine's own per-month figure instead of working
+  out the same half-sum again. Two statements of one definition is how a chart and the number
+  printed above it come to disagree.
+- Why this was worth doing, rather than keeping a fixture to hold the two copies together:
+  that fixture could only ever prove the two agreed, and they were wrong together. Income tax
+  had no marginal relief at the surcharge thresholds in either language, so a hundred rupees
+  of extra salary could cost five lakh in tax.
+
+### Removed
+
+- `tests/tax.test.mjs`, which tested the removed implementation. Its one check that was not a
+  duplicate, the walk over every instrument in the catalogue, is now in `engine/tests/`.
+- `contributionAt` from `plan.js`: nothing had called it.
+
 ### Added
 
 - Sweeps: many mixes over one history, from the CLI. `npm run cli sweep <request.json>

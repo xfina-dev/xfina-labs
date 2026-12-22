@@ -208,7 +208,7 @@ const DEBT: Treatment = Treatment {
     ltcg_pct: 0.0,
     stcg_pct: None,
     annual_exemption: 0.0,
-    label: "Debt: never long-term, every gain at your slab rate",
+    label: "Debt, Irish gold ETCs included: never long-term, every gain at your slab rate",
 };
 
 /// An Indian gold ETF, and the MCX spot price index that stands in for one. Listed here, so
@@ -223,7 +223,7 @@ const GOLD_LISTED: Treatment = Treatment {
     ltcg_pct: 12.5,
     stcg_pct: None,
     annual_exemption: 0.0,
-    label: "Listed gold: long after 12 months at 12.5%, else at your slab rate",
+    label: "Indian gold ETF: long after 12 months at 12.5%, else at your slab rate",
 };
 
 /// The treatment for a tax class, as `src/portfolio-engine/tax.js` names it: `equity-in`,
@@ -233,6 +233,53 @@ const GOLD_LISTED: Treatment = Treatment {
 /// An unknown class, which is what a run saved before this existed sends, is treated as
 /// Indian equity: it is the commonest holding and the mildest rate, so an old run's figures
 /// move as little as they can.
+/// Which class a holding is in, from what the catalogue knows about it: its class
+/// (`equity`, `debt`, `gold`), its region, the vehicle (`index`, `etf`, `mf`) and where the
+/// instrument is listed.
+///
+/// Read in this order, and the order is the whole of it:
+///
+///   An Irish gold ETP first, because it is the one place a listing overrides everything
+///   else. It is an ETC: a debt security, not a fund, however much metal stands behind it.
+///   So `DEBT`, and it never turns long-term at all.
+///   Then region. Anything held abroad is `OTHER`, whatever it holds -- a US treasury ETF, a
+///   US gold trust, an Indian feeder fund investing in the Nasdaq. None of them is an
+///   equity-oriented Indian fund, and being abroad is what the law reads first.
+///   Then, at home, a listed gold ETF: twelve months, because it is listed, but not equity,
+///   so neither the exemption nor equity's 20%. The MCX spot index stands in for one and
+///   follows it. An Indian gold fund of funds is not listed, so it stays `OTHER`.
+///   Then Indian debt, and what is left is Indian equity.
+///
+/// So gold is three answers for one metal, and where it is held decides which: twelve months
+/// here, twenty-four abroad, and never for the Irish notes.
+///
+/// This lived in the page's own copy, which meant the rules and the table they feed could
+/// disagree. They are one thing now and the page calls this.
+pub fn class_of(cls: &str, region: &str, vehicle: &str, listing: Option<&str>) -> &'static str {
+    if cls == "gold" && listing == Some("irish") {
+        return "debt";
+    }
+    if !region.is_empty() && region != "india" {
+        return "other";
+    }
+    if cls == "gold" {
+        // The catalogue's own word is `mf`; the Series screen's badge for the same thing is `MF`.
+        return if vehicle.eq_ignore_ascii_case("mf") { "other" } else { "gold-listed" };
+    }
+    if cls == "debt" {
+        return "debt";
+    }
+    "equity-in"
+}
+
+/// Every class and what it means, for the page's assumptions panel.
+pub fn class_labels() -> Vec<(&'static str, &'static str)> {
+    ["equity-in", "gold-listed", "other", "debt"]
+        .into_iter()
+        .map(|c| (c, treatment(Some(c)).label))
+        .collect()
+}
+
 pub fn treatment(class: Option<&str>) -> Treatment {
     match class.unwrap_or("equity-in") {
         "other" => OTHER,
@@ -432,6 +479,52 @@ mod tests {
         assert_eq!(treatment(Some("equity-in")).annual_exemption, 1.25 * LAKH);
         for other in ["other", "debt", "gold-listed"] {
             assert_eq!(treatment(Some(other)).annual_exemption, 0.0, "{other}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod class_tests {
+    use super::{class_of, class_labels, treatment};
+
+    /// Gold is read before region for what is held here, and after it for what is held
+    /// abroad: an Indian gold ETF is twelve months, a US or Swiss one is twenty-four.
+    #[test]
+    fn gold_is_three_answers_for_one_metal() {
+        assert_eq!(class_of("gold", "india", "etf", None), "gold-listed");
+        assert_eq!(class_of("gold", "india", "index", None), "gold-listed");
+        assert_eq!(class_of("gold", "india", "MF", None), "other");
+        assert_eq!(class_of("gold", "us", "etf", None), "other");
+        assert_eq!(class_of("gold", "global", "etf", Some("switzerland")), "other");
+        assert_eq!(class_of("gold", "global", "etf", Some("irish")), "debt");
+    }
+
+    /// Being abroad is read before what is held, which is what keeps a US treasury ETF out of
+    /// the debt bucket and an Indian feeder fund investing abroad out of the equity one.
+    #[test]
+    fn held_abroad_beats_what_it_holds() {
+        assert_eq!(class_of("debt", "us", "etf", None), "other");
+        assert_eq!(class_of("equity", "us", "mf", None), "other");
+        assert_eq!(class_of("equity", "global", "index", None), "other");
+        assert_eq!(class_of("debt", "india", "mf", None), "debt");
+        assert_eq!(class_of("equity", "india", "etf", None), "equity-in");
+    }
+
+    /// Every class the rules can return must be one the table knows, and must have something
+    /// to say in the panel. A class with no treatment would silently become Indian equity.
+    #[test]
+    fn every_class_the_rules_return_is_in_the_table() {
+        let labels = class_labels();
+        for cls in ["equity", "debt", "gold"] {
+            for region in ["india", "us", "global"] {
+                for vehicle in ["index", "etf", "mf"] {
+                    for listing in [None, Some("irish"), Some("us"), Some("india")] {
+                        let c = class_of(cls, region, vehicle, listing);
+                        assert!(labels.iter().any(|(k, _)| *k == c), "no label for {c}");
+                        assert_eq!(treatment(Some(c)).label, labels.iter().find(|(k, _)| *k == c).unwrap().1);
+                    }
+                }
+            }
         }
     }
 }

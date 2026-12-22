@@ -42,13 +42,16 @@ pub struct Context<'a> {
 /// before the first rupee goes in, and read as an allocation that is every asset at its full
 /// target below -- a drift of 0.5 out of nowhere. Value-weighting already ignores those, but
 /// the worst month would otherwise pick one up.
-fn drift_of(weights: &[Vec<f64>], value: &[f64], targets: &[f64]) -> (f64, f64) {
+fn drift_of(weights: &[Vec<f64>], value: &[f64], targets: &[f64]) -> (f64, f64, Vec<f64>) {
     let mut weighted = 0.0;
     let mut total_value = 0.0;
     let mut worst: f64 = 0.0;
+    let mut series = Vec::with_capacity(weights.len());
     for (m, w) in weights.iter().enumerate() {
         let v = value.get(m).copied().unwrap_or(0.0);
         if v <= 0.0 {
+            // Nothing held: no allocation to be away from, so no drift either.
+            series.push(0.0);
             continue;
         }
         let d: f64 = w
@@ -57,19 +60,20 @@ fn drift_of(weights: &[Vec<f64>], value: &[f64], targets: &[f64]) -> (f64, f64) 
             .map(|(k, wi)| (wi - targets.get(k).copied().unwrap_or(0.0)).abs())
             .sum::<f64>()
             / 2.0;
+        series.push(d);
         weighted += d * v;
         total_value += v;
         worst = worst.max(d);
     }
     if total_value > 0.0 {
-        (weighted / total_value, worst)
+        (weighted / total_value, worst, series)
     } else {
-        (0.0, 0.0)
+        (0.0, 0.0, series)
     }
 }
 
 pub fn describe(strategy: &Strategy, out: SimOut, ctx: &Context<'_>) -> StrategyResult {
-    let (drift_avg, drift_max) = drift_of(&out.weights, &out.value, ctx.targets);
+    let (drift_avg, drift_max, drift) = drift_of(&out.weights, &out.value, ctx.targets);
     let last = ctx.months - 1;
     let value = out.value;
     let final_value = value[last];
@@ -179,6 +183,7 @@ pub fn describe(strategy: &Strategy, out: SimOut, ctx: &Context<'_>) -> Strategy
         mdd_real,
         drift_avg,
         drift_max,
+        drift,
         turnover: out.turnover,
         trades: out.trades,
         rebalances: out.rebalances,
@@ -310,7 +315,7 @@ mod drift_tests {
     #[test]
     fn on_target_is_zero() {
         let w = vec![vec![0.5, 0.5]; 12];
-        let (avg, max) = drift_of(&w, &[100.0; 12], &HALF);
+        let (avg, max, _) = drift_of(&w, &[100.0; 12], &HALF);
         assert_eq!((avg, max), (0.0, 0.0));
     }
 
@@ -318,7 +323,7 @@ mod drift_tests {
     /// 60/40 against a 50/50 target is 10% out of place, not 20%.
     #[test]
     fn drift_is_the_share_in_the_wrong_asset() {
-        let (avg, max) = drift_of(&[vec![0.6, 0.4]], &[100.0], &HALF);
+        let (avg, max, _) = drift_of(&[vec![0.6, 0.4]], &[100.0], &HALF);
         assert!((avg - 0.1).abs() < 1e-12, "{avg}");
         assert!((max - 0.1).abs() < 1e-12);
     }
@@ -332,7 +337,7 @@ mod drift_tests {
         w.push(vec![0.5, 0.5]);
         let mut v = vec![1.0; 12];
         v.push(10_000.0);
-        let (avg, max) = drift_of(&w, &v, &HALF);
+        let (avg, max, _) = drift_of(&w, &v, &HALF);
         // Twelve months of 0.4 drift on a rupee each, and one of nothing on 10,000:
         // (12 x 0.4 x 1) / (12 x 1 + 10,000) = 4.8 / 10,012.
         let expected = 4.8 / 10_012.0;
@@ -352,13 +357,15 @@ mod drift_tests {
     #[test]
     fn empty_months_count_for_nothing() {
         let w = vec![vec![0.0, 0.0], vec![0.0, 0.0], vec![0.5, 0.5]];
-        let (avg, max) = drift_of(&w, &[0.0, 0.0, 100.0], &HALF);
+        let (avg, max, series) = drift_of(&w, &[0.0, 0.0, 100.0], &HALF);
         assert_eq!((avg, max), (0.0, 0.0), "an empty month leaked into the figures");
+        // The series still has a row per month, so a chart of it lines up with the value chart.
+        assert_eq!(series, vec![0.0, 0.0, 0.0]);
     }
 
     /// A run that never held anything has no drift to report, rather than a division by zero.
     #[test]
     fn a_run_that_held_nothing_is_zero() {
-        assert_eq!(drift_of(&[vec![0.0, 0.0]], &[0.0], &HALF), (0.0, 0.0));
+        assert_eq!(drift_of(&[vec![0.0, 0.0]], &[0.0], &HALF), (0.0, 0.0, vec![0.0]));
     }
 }

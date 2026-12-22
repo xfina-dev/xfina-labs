@@ -15,7 +15,7 @@ import ReturnsChart from './ReturnsChart.vue';
 import { ASSETS } from './allocation.js';
 import { idOf } from './identity.js';
 import { planRows, salarySpan } from './plan.js';
-import { effectiveRate, TAX_CLASS_LABEL } from './tax.js';
+import { effectiveRate, taxClassLabel } from './tax.js';
 import { downloadCsv, downloadJson, downloadPng } from './exportFiles.js';
 import { history, MAX_COMPARE, remove, toggleCompare, clearAll, run as runEngine, runState, blocked, resultOf, runOf, isTrimmed, STRATEGIES, ASSUMPTIONS, ui } from './store.js';
 import { versions } from './engine.js';
@@ -204,7 +204,7 @@ const planSummary = computed(() => {
 const taxLines = computed(() => {
   const seen = [];
   for (const s of settings.value?.series ?? []) {
-    const label = TAX_CLASS_LABEL[s.taxClass];
+    const label = taxClassLabel(s.taxClass);
     if (label && !seen.includes(label)) seen.push(label);
   }
   return seen;
@@ -312,7 +312,7 @@ const allocNote = computed(() => {
 // Drift from the targets, shaped in runResults.js so one definition of total drift serves the chart, the table
 // and the CSV alike.
 const allocShow = ref('Allocation');
-const driftRows = computed(() => driftOf(allocRows.value, runAssets.value.map((a) => a.target)));
+const driftRows = computed(() => driftOf(allocRows.value, runAssets.value.map((a) => a.target), res.value.drift ?? []));
 const driftLimits = computed(() => {
   const st = settings.value?.strategy;
   if (st?.id === 'perpetual') return [{ value: st.maxDrift / 100, label: `Starts selling: ${st.maxDrift}%`, tone: 'critical' }, { value: st.minDrift / 100, label: `Stops at: ${st.minDrift}%`, tone: 'good', below: true }];
