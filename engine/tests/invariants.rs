@@ -117,7 +117,7 @@ struct Case {
     mark: Vec<Vec<f64>>,
     contribution: Vec<f64>,
     treatments: Vec<Treatment>,
-    marginal: Vec<f64>,
+    salary: Vec<f64>,
     months: usize,
     start_month_of_year: u32,
     shapes: Vec<Shape>,
@@ -197,12 +197,13 @@ fn case(rng: &mut Rng) -> Case {
 
     let classes: Vec<&str> = (0..n).map(|_| *rng.pick(&CLASSES)).collect();
     let treatments: Vec<Treatment> = classes.iter().map(|c| tax::treatment(Some(c))).collect();
-    // The slab rate the year's salary implies. 0 is a salary inside the rebate band, 1.0 the
-    // inside of a relief band, where every extra rupee is taken.
-    let slab = *rng.pick(&[0.0, 0.052, 0.104, 0.208, 0.312, 0.3588, 1.0]);
+    // The year's salary. 0 and 12 lakh sit inside the rebate band; 50.75 lakh and 1.0091 crore
+    // sit inside surcharge relief bands, where the marginal rate at a point exceeds 1 and a
+    // slab-rate gain used to be charged the whole of itself.
+    let slab = *rng.pick(&[0.0, 1_200_000.0, 3_000_000.0, 5_075_000.0, 10_091_250.0, 21_000_000.0]);
     let strategy = strategies(rng);
     let label = format!(
-        "{n} assets, {months} months, {shapes:?}, classes {classes:?}, slab {slab}, {}",
+        "{n} assets, {months} months, {shapes:?}, classes {classes:?}, salary {slab}, {}",
         strategy.id()
     );
 
@@ -213,7 +214,7 @@ fn case(rng: &mut Rng) -> Case {
         mark,
         contribution,
         treatments,
-        marginal: vec![slab; months],
+        salary: vec![slab; months],
         months,
         start_month_of_year: 1 + (rng.next_u64() % 12) as u32,
         shapes,
@@ -234,7 +235,7 @@ impl Case {
             months: self.months,
             start_month_of_year: self.start_month_of_year,
             treatments: &self.treatments,
-            marginal: &self.marginal,
+            salary: &self.salary,
         }
     }
 
@@ -542,7 +543,7 @@ fn the_order_of_the_assets_changes_nothing() {
                 months: c.months,
                 start_month_of_year: c.start_month_of_year,
                 treatments: &treatments,
-                marginal: &c.marginal,
+                salary: &c.salary,
             },
             &c.strategy,
         );

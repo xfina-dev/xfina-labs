@@ -154,7 +154,7 @@ pub fn run(request: &RunRequest, source: &dyn SeriesSource) -> Result<RunResult,
         .iter()
         .map(|a| tax::treatment(a.tax_class.as_deref()))
         .collect();
-    let marginal: Vec<f64> = (0..months).map(|m| plan.marginal_rate(m)).collect();
+    let salary: Vec<f64> = (0..months).map(|m| plan.salary_year_at(m)).collect();
     let contribution: Vec<f64> = (0..months).map(|m| plan.contribution(m)).collect();
     let mut invested = Vec::with_capacity(months);
     {
@@ -191,7 +191,7 @@ pub fn run(request: &RunRequest, source: &dyn SeriesSource) -> Result<RunResult,
         months,
         start_month_of_year: start_month,
         treatments: &treatments,
-        marginal: &marginal,
+        salary: &salary,
     };
 
     let results: Vec<StrategyResult> = request

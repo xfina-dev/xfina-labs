@@ -47,7 +47,9 @@ pub struct SimInput<'a> {
     pub treatments: &'a [Treatment],
     /// The rate an extra rupee of ordinary income attracts in each month, from the plan's
     /// salary that year. What a short-term gain on debt or a foreign holding is taxed at.
-    pub marginal: &'a [f64],
+    /// Each month's contribution-year salary, before tax. A gain taxed at slab rates is
+    /// ordinary income, so what it costs depends on the income it lands on top of.
+    pub salary: &'a [f64],
 }
 
 /// Which financial year a month falls in. India's runs April to March, so April is where a
@@ -74,16 +76,19 @@ pub struct TaxLedger {
     /// long-term loss only against a long-term one.
     short_loss: f64,
     long_loss: f64,
+    /// Slab-rate gain already charged this financial year, so the next one stacks on top of it
+    /// rather than starting again at the salary.
+    slab_income: f64,
 }
 
 impl TaxLedger {
     fn new() -> TaxLedger {
-        TaxLedger { year: i32::MIN, exemption_left: 0.0, short_loss: 0.0, long_loss: 0.0 }
+        TaxLedger { year: i32::MIN, exemption_left: 0.0, short_loss: 0.0, long_loss: 0.0, slab_income: 0.0 }
     }
 
     /// Tax on one lot's gain, and the ledger moved on. A negative gain is a loss: it pays
     /// nothing and is carried.
-    fn charge(&mut self, year: i32, gain: f64, long: bool, t: &Treatment, marginal: f64) -> f64 {
+    fn charge(&mut self, year: i32, gain: f64, long: bool, t: &Treatment, salary: f64) -> f64 {
         if year != self.year {
             // Losses survive the year end; the exemption does not.
             //
@@ -95,6 +100,7 @@ impl TaxLedger {
             // two sales in the other order paid 15,625 less on identical prices.
             self.year = year;
             self.exemption_left = tax::SECTION_112A_EXEMPTION;
+            self.slab_income = 0.0;
         }
         if gain < 0.0 {
             if long {
@@ -123,13 +129,27 @@ impl TaxLedger {
         if taxable <= 0.0 {
             return 0.0;
         }
-        let rate = if long {
-            t.ltcg_pct / 100.0
-        } else {
-            // No short-term rate of its own means the slab rate: it is ordinary income.
-            t.stcg_pct.map(|p| p / 100.0).unwrap_or(marginal)
-        };
-        taxable * rate
+        if long {
+            return taxable * t.ltcg_pct / 100.0;
+        }
+        if let Some(pct) = t.stcg_pct {
+            return taxable * pct / 100.0;
+        }
+        // No short-term rate of its own means the slab rate: the gain is ordinary income, so
+        // it is added to the year's and taxed at the slabs it then falls in.
+        //
+        // This used to multiply the gain by the marginal rate at the salary, which is only
+        // right for a gain small enough not to move the taxpayer up the table. A 2.7 crore
+        // debt gain moves them a long way up it, and where the salary happened to sit inside
+        // a surcharge relief band the marginal rate there is 1: a 100% tax on the whole gain.
+        // A 100% equity / 0% debt run paid 12.47% of its gain and the same plan entirely in
+        // gilts paid 100.00% of its, which is how it was found.
+        //
+        // `slab_income` carries what this year has already taken, so a second slab-rate sale
+        // stacks on the first rather than starting again at the salary.
+        let before = tax::income_tax(salary + self.slab_income);
+        self.slab_income += taxable;
+        (tax::income_tax(salary + self.slab_income) - before).max(0.0)
     }
 }
 
@@ -195,8 +215,13 @@ fn charge_batch(
     year: i32,
     realised: &mut [Realised],
     input: &SimInput<'_>,
-    marginal: f64,
+    salary: f64,
 ) -> f64 {
+    // Only for the ordering below. A slab-rate gain's real cost depends on how much of the
+    // year's slab-rate income precedes it, which is not known until the gains are charged;
+    // the rate at the salary alone is enough to sort by, because the ordering exists to spend
+    // the exemption on the dearest gains that can claim it and a slab-rate gain never can.
+    let marginal = tax::marginal_rate(salary);
     let rate_of = |r: &Realised| -> f64 {
         let t = &input.treatments[r.asset];
         if r.long {
@@ -220,7 +245,7 @@ fn charge_batch(
     });
     let mut tax = 0.0;
     for r in realised.iter() {
-        tax += ledger.charge(year, r.gain, r.long, &input.treatments[r.asset], marginal);
+        tax += ledger.charge(year, r.gain, r.long, &input.treatments[r.asset], salary);
     }
     tax
 }
@@ -392,7 +417,7 @@ pub fn simulate(input: &SimInput<'_>, strategy: &Strategy) -> SimOut {
         exit_year,
         &mut exit_realised,
         input,
-        input.marginal[last],
+        input.salary[last],
     );
 
     // Turnover: what was sold over the run against the portfolio's average
@@ -732,7 +757,7 @@ fn sell(
             });
         }
     }
-    let tax = charge_batch(ledger, year, &mut realised, input, input.marginal[m]);
+    let tax = charge_batch(ledger, year, &mut realised, input, input.salary[m]);
     (proceeds, tax)
 }
 
@@ -861,13 +886,17 @@ mod ledger_tests {
     /// ones rather than over the handful a person would think to write down:
     ///
     ///   - No financial year gives away more than the 1.25 lakh section 112A allows.
-    ///   - No sale is charged more tax than the gain on it. At the top of the table that is
-    ///     31.2% of the gain; inside a surcharge relief band the marginal rate is 1, so the
-    ///     whole gain is taken and the bound is met exactly rather than with room to spare.
+    ///   - No sale is charged more tax than the gain on it, and a slab-rate sale is charged
+    ///     strictly less: the top of the table is 39% including surcharge and cess, so a gain
+    ///     charged anywhere near the whole of it is a defect, not a tight bound. This test
+    ///     used to pass a marginal rate straight in and accepted 1.0 among them, which is how
+    ///     it let a 100% charge on a whole debt gain through: see `charge`.
     #[test]
     fn no_year_gives_away_more_exemption_than_it_has_and_no_gain_is_overtaxed() {
         let classes = ["equity-in", "other", "debt", "gold-listed"];
-        let rates = [0.0, 0.052, 0.104, 0.312, 0.3588, 1.0];
+        // Salaries across the table, including both edges of the surcharge relief bands, where
+        // the marginal rate at a point is above 1 and the old reading took the whole gain.
+        let salaries = [0.0, 1_200_000.0, 5_075_000.0, 9_000_000.0, 10_091_250.0, 21_000_000.0];
         // A plain counter, mixed by a multiply: enough to walk the combinations without
         // pulling in a generator for four small choices.
         let mut seed = 0x1234_5678_u64;
@@ -886,7 +915,7 @@ mod ledger_tests {
                     given_this_year = 0.0;
                 }
                 let t = tax::treatment(Some(classes[next(classes.len() as u64) as usize]));
-                let marginal = rates[next(rates.len() as u64) as usize];
+                let salary = salaries[next(salaries.len() as u64) as usize];
                 let long = next(2) == 0;
                 // Gains and losses over five orders of magnitude, so a crore-scale sale meets
                 // a thousand-rupee one.
@@ -894,7 +923,7 @@ mod ledger_tests {
                 let gain = if next(4) == 0 { -size } else { size };
 
                 let before = ledger.exemption_left;
-                let tax = ledger.charge(year, gain, long, &t, marginal);
+                let tax = ledger.charge(year, gain, long, &t, salary);
                 // A year turning over refills the allowance; inside a year it only falls.
                 if ledger.year == year && before <= ledger.exemption_left && gain > 0.0 {
                     // The year turned over on this charge: start the tally again.
@@ -915,22 +944,34 @@ mod ledger_tests {
                     "a year gave away {given_this_year} of exemption"
                 );
                 assert!(tax >= 0.0 && tax.is_finite(), "tax of {tax} on a gain of {gain}");
+                // 39% is the most the table charges: 30% with a 25% surcharge and 4% cess.
+                //
+                // The allowance on top is for the surcharge relief bands. Inside one, a small
+                // gain really can cost more than itself -- relief claws the surcharge back and
+                // the cess lands on the result -- so a share of the gain is the wrong bound.
+                // What cannot happen is that cost scaling with the gain: a relief band is a
+                // fixed few lakh wide, whatever is sold into it. That is exactly what the old
+                // reading got wrong, charging a 2.7 crore gain the rate found at the salary.
                 assert!(
-                    tax <= gain.max(0.0) + 1e-9,
-                    "tax of {tax} on a gain of {gain} at {marginal}"
+                    tax <= gain.max(0.0) * 0.39 + 10.0 * LAKH,
+                    "tax of {tax} on a gain of {gain} at a salary of {salary}"
                 );
             }
         }
     }
 
-    /// Debt has no exemption and no long-term rate, so a gain pays the slab rate flat -- and
-    /// a loss on it is still carried.
+    /// Debt has no exemption and no long-term rate, so a net gain is ordinary income -- and a
+    /// loss on it is still carried.
+    ///
+    /// The salary is 30 lakh, which leaves the two lakh that survives the loss wholly inside
+    /// the 30% band, so the charge is exactly the slab rate on it.
     #[test]
     fn a_debt_loss_is_carried_too() {
+        const TOP_SALARY: f64 = 30.0 * LAKH;
         let t = tax::treatment(Some("debt"));
         let mut l = TaxLedger::new();
-        l.charge(0, -1.0 * LAKH, false, &t, SLAB);
-        let tax = l.charge(0, 3.0 * LAKH, false, &t, SLAB);
+        l.charge(0, -1.0 * LAKH, false, &t, TOP_SALARY);
+        let tax = l.charge(0, 3.0 * LAKH, false, &t, TOP_SALARY);
         assert!((tax - SLAB * 2.0 * LAKH).abs() < 1.0, "{tax}");
     }
 }

@@ -15,6 +15,10 @@ use xfina_labs_engine::portfolio::tax::{self, Treatment};
 const LAKH: f64 = 100_000.0;
 /// A salary in the top band: a gain taxed "at your slab rate" pays 30% and 4% cess on it.
 const SLAB: f64 = 0.30 * 1.04;
+/// A salary that leaves a ten lakh gain wholly inside the 30% band: taxable income is already
+/// past 24 lakh, and 30 plus 10 is still short of the 50 lakh where surcharge starts. So the
+/// gain costs exactly SLAB, which is what lets these tests assert a figure rather than a range.
+const TOP_SALARY: f64 = 30.0 * LAKH;
 
 /// Ten lakh in, one asset, doubling by the last month: a gain of exactly ten lakh.
 /// `months` decides how long the single lot has been held, which is `months - 1`.
@@ -29,7 +33,7 @@ fn gain_of_ten_lakh(months: usize, class: &str) -> f64 {
     let mut contribution = vec![0.0; months];
     contribution[0] = 10.0 * LAKH;
     let treatments: Vec<Treatment> = vec![tax::treatment(Some(class))];
-    let marginal = vec![SLAB; months];
+    let salary = vec![TOP_SALARY; months];
 
     let out = sim::simulate(
         &SimInput {
@@ -43,7 +47,7 @@ fn gain_of_ten_lakh(months: usize, class: &str) -> f64 {
             // April, so the run and the financial year start together.
             start_month_of_year: 4,
             treatments: &treatments,
-            marginal: &marginal,
+            salary: &salary,
         },
         &Strategy::Hold,
     );
@@ -127,7 +131,7 @@ fn a_holding_with_no_class_is_taxed_as_indian_equity() {
     let targets = vec![1.0];
     let mut contribution = vec![0.0; months];
     contribution[0] = 10.0 * LAKH;
-    let marginal = vec![SLAB; months];
+    let salary = vec![TOP_SALARY; months];
     let none: Vec<Treatment> = vec![tax::treatment(None)];
     let out = sim::simulate(
         &SimInput {
@@ -140,7 +144,7 @@ fn a_holding_with_no_class_is_taxed_as_indian_equity() {
             months,
             start_month_of_year: 4,
             treatments: &none,
-            marginal: &marginal,
+            salary: &salary,
         },
         &Strategy::Hold,
     );
@@ -153,7 +157,7 @@ fn a_holding_with_no_class_is_taxed_as_indian_equity() {
 #[test]
 fn a_slab_rate_gain_follows_the_salary() {
     let months = 18;
-    let run = |marginal_rate: f64| {
+    let run = |salary_year: f64| {
         let buy = vec![vec![100.0; months]];
         let mut mark = vec![100.0; months];
         mark[months - 1] = 200.0;
@@ -163,7 +167,7 @@ fn a_slab_rate_gain_follows_the_salary() {
         let mut contribution = vec![0.0; months];
         contribution[0] = 10.0 * LAKH;
         let treatments: Vec<Treatment> = vec![tax::treatment(Some("debt"))];
-        let marginal = vec![marginal_rate; months];
+        let salary = vec![salary_year; months];
         sim::simulate(
             &SimInput {
                 buy: &buy,
@@ -175,16 +179,105 @@ fn a_slab_rate_gain_follows_the_salary() {
                 months,
                 start_month_of_year: 4,
                 treatments: &treatments,
-                marginal: &marginal,
+                salary: &salary,
             },
             &Strategy::Hold,
         )
         .exit_tax
     };
-    // A salary inside the rebate band pays nothing on it at all; one in the top band pays 31.2%.
+    // No salary at all: the gain is the whole income, and ten lakh less the standard deduction
+    // sits under the rebate limit, so it pays nothing.
     assert_eq!(run(0.0), 0.0);
-    assert!((run(SLAB) - SLAB * 10.0 * LAKH).abs() < 1.0);
-    assert!((run(0.10 * 1.04) - 0.104 * 10.0 * LAKH).abs() < 1.0);
+    // A salary already in the top band: the gain stays there, so it pays 31.2% exactly.
+    assert!((run(TOP_SALARY) - SLAB * 10.0 * LAKH).abs() < 1.0, "{}", run(TOP_SALARY));
+    // A salary at the rebate limit: the gain climbs through the bands rather than being charged
+    // at any single rate, so it costs strictly between the two above. The old reading could not
+    // express this at all, because it multiplied the gain by one rate.
+    let climbing = run(12.0 * LAKH);
+    assert!(
+        climbing > 0.0 && climbing < SLAB * 10.0 * LAKH,
+        "a gain climbing the bands cost {climbing}"
+    );
+    // Bigger gains cost more in total but the first rupees of each cost the same: the charge is
+    // what the gain adds to the year's tax, so it is monotone in the gain.
+    assert!(run(TOP_SALARY) > run(12.0 * LAKH));
+}
+
+/// The gain is ordinary income, so what it costs is what it adds to the year's tax -- not the
+/// gain times the marginal rate at the salary.
+///
+/// Those differ whenever the gain is large enough to move the taxpayer up the table, and they
+/// differ catastrophically where the salary sits inside a surcharge relief band: there an extra
+/// rupee really does cost about a rupee, because relief is clawing the surcharge back, and the
+/// old reading applied that rate to the whole gain. A plan whose salary reached 1,00,91,250 in
+/// its last year paid 100.00% of a 2.7 crore debt gain, against 12.47% for the same plan in
+/// Indian equity. Nothing may cost more than 45% of itself: 39% is the top of the table, and
+/// the slack is for the relief bands themselves.
+#[test]
+fn a_large_slab_gain_is_not_charged_at_the_rate_at_the_salary() {
+    // Just inside the relief band above one crore, where the marginal rate at a point is 104%.
+    const IN_A_RELIEF_BAND: f64 = 1_00_91_250.0;
+
+    // A small gain landing inside the band really does cost about all of itself, and that is
+    // the tax code rather than a defect: relief claws the surcharge back and cess lands on the
+    // result. So the bound cannot be a share of the gain. What it can be is 39% of the gain
+    // plus the band's own width, because a relief band is a fixed few lakh wide however much
+    // is sold into it -- which is precisely the part the old reading got wrong.
+    for gain_lakh in [1.0, 10.0, 100.0, 270.0] {
+        let gain = gain_lakh * LAKH;
+        let charged = slab_gain_at(gain, IN_A_RELIEF_BAND);
+        assert!(
+            charged <= gain * 0.39 + 10.0 * LAKH,
+            "a gain of {gain_lakh} lakh cost {charged}, {:.1}% of itself",
+            100.0 * charged / gain
+        );
+    }
+
+    // The regression itself: 2.7 crore of debt gain used to cost all 2.7 crore of it. Once the
+    // band is behind it the charge settles to the top of the table, so a gain this size must
+    // come in under 45% however the salary happens to fall.
+    let big = 270.0 * LAKH;
+    let charged = slab_gain_at(big, IN_A_RELIEF_BAND);
+    assert!(
+        charged < big * 0.45,
+        "2.7 crore of gain cost {charged}, {:.2}% of itself",
+        100.0 * charged / big
+    );
+    // It is still dearer than the same gain on a modest salary, which is the whole point of
+    // charging it as income.
+    assert!(
+        slab_gain_at(100.0 * LAKH, IN_A_RELIEF_BAND) > slab_gain_at(100.0 * LAKH, 12.0 * LAKH)
+    );
+}
+
+/// The exit tax on a single debt holding whose gain is `gain`, in a year earning `salary_year`.
+fn slab_gain_at(gain: f64, salary_year: f64) -> f64 {
+    let months = 18;
+    let cost = 10.0 * LAKH;
+    let buy = vec![vec![100.0; months]];
+    let mut mark = vec![100.0; months];
+    // The final month carries the whole gain, so the cost basis is exactly `cost`.
+    mark[months - 1] = 100.0 * (cost + gain) / cost;
+    let mark = vec![mark];
+    let names = vec!["One".to_string()];
+    let mut contribution = vec![0.0; months];
+    contribution[0] = cost;
+    sim::simulate(
+        &SimInput {
+            buy: &buy,
+            mark: &mark,
+            names: &names,
+            ids: &names,
+            targets: &[1.0],
+            contribution: &contribution,
+            months,
+            start_month_of_year: 4,
+            treatments: &[tax::treatment(Some("debt"))],
+            salary: &vec![salary_year; months],
+        },
+        &Strategy::Hold,
+    )
+    .exit_tax
 }
 
 /// An Irish gold ETP is an ETC: a debt security, not a fund, however much metal stands behind

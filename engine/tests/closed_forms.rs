@@ -61,7 +61,8 @@ fn run(
 ) -> StrategyResult {
     let months = contribution.len();
     let treatments = equity(names.len());
-    let marginal = vec![0.312; months];
+    // 30 lakh: the salary whose marginal rate is the 31.2% this test used to pass directly.
+    let salary = vec![3_000_000.0; months];
     let out = sim::simulate(
         &SimInput {
             buy: &buy,
@@ -73,7 +74,7 @@ fn run(
             months,
             start_month_of_year: 4,
             treatments: &treatments,
-            marginal: &marginal,
+            salary: &salary,
         },
         &Strategy::Hold,
     );

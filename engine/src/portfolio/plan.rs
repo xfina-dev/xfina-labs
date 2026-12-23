@@ -107,6 +107,13 @@ impl Plan {
     ///
     /// This is what a short-term gain on debt or on a foreign holding costs: the law taxes it
     /// as income, so it is the salary that year which sets the rate, not the portfolio.
+    /// The contribution year's salary, for a month. What a slab-rate gain in that month costs
+    /// depends on the income it is added to, so the simulation needs the salary itself and not
+    /// a rate taken at it.
+    pub fn salary_year_at(&self, m: usize) -> f64 {
+        self.year_of(m).salary_year
+    }
+
     pub fn marginal_rate(&self, m: usize) -> f64 {
         tax::marginal_rate(self.year_of(m).salary_year)
     }

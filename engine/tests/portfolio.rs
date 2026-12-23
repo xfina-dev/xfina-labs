@@ -62,8 +62,11 @@ fn equity_each(n: usize) -> Vec<Treatment> {
 
 /// A salary in the top band all through, so a gain taxed "at your slab rate" pays 31.2%.
 /// Flat on purpose: a case checking drift should not also be checking the slabs.
+/// A salary at the top of the table without surcharge: 30 lakh, whose marginal rate is
+/// 30% plus 4% cess. These tests passed that rate in directly until a slab-rate gain became
+/// ordinary income rather than a multiplication.
 fn top_band(months: usize) -> Vec<f64> {
-    vec![0.30 * 1.04; months]
+    vec![3_000_000.0; months]
 }
 
 #[test]
@@ -85,7 +88,7 @@ fn one_asset_one_lumpsum_compounds_exactly() {
     let buy = vec![g.buy.clone()];
     let mark = vec![g.mark.clone()];
     let treatments = equity_each(targets.len());
-    let marginal = top_band(months);
+    let salary = top_band(months);
     let input = SimInput {
         buy: &buy,
         mark: &mark,
@@ -96,7 +99,7 @@ fn one_asset_one_lumpsum_compounds_exactly() {
         months,
         start_month_of_year: 1,
         treatments: &treatments,
-        marginal: &marginal,
+        salary: &salary,
     };
     let out = sim::simulate(&input, &Strategy::Hold);
     // Bought on the 1st at 100, marked on the 28th of each month: twelve
@@ -137,7 +140,7 @@ fn buy_and_hold_drifts_and_rebalancing_does_not() {
     let buy = vec![fast.buy.clone(), slow.buy.clone()];
     let mark = vec![fast.mark.clone(), slow.mark.clone()];
     let treatments = equity_each(targets.len());
-    let marginal = top_band(months);
+    let salary = top_band(months);
     let input = SimInput {
         buy: &buy,
         mark: &mark,
@@ -148,7 +151,7 @@ fn buy_and_hold_drifts_and_rebalancing_does_not() {
         months,
         start_month_of_year: 1,
         treatments: &treatments,
-        marginal: &marginal,
+        salary: &salary,
     };
 
     let hold = sim::simulate(&input, &Strategy::Hold);
@@ -217,7 +220,7 @@ fn perpetual_steers_new_money_to_the_underweight() {
     let buy = vec![fast.buy.clone(), slow.buy.clone()];
     let mark = vec![fast.mark.clone(), slow.mark.clone()];
     let treatments = equity_each(targets.len());
-    let marginal = top_band(months);
+    let salary = top_band(months);
     let input = SimInput {
         buy: &buy,
         mark: &mark,
@@ -228,7 +231,7 @@ fn perpetual_steers_new_money_to_the_underweight() {
         months,
         start_month_of_year: 1,
         treatments: &treatments,
-        marginal: &marginal,
+        salary: &salary,
     };
     let out = sim::simulate(
         &input,
@@ -270,7 +273,7 @@ fn calendar_trades_only_in_its_month() {
     let buy = vec![fast.buy.clone(), slow.buy.clone()];
     let mark = vec![fast.mark.clone(), slow.mark.clone()];
     let treatments = equity_each(targets.len());
-    let marginal = top_band(months);
+    let salary = top_band(months);
     let input = SimInput {
         buy: &buy,
         mark: &mark,
@@ -281,7 +284,7 @@ fn calendar_trades_only_in_its_month() {
         months,
         start_month_of_year: 1,
         treatments: &treatments,
-        marginal: &marginal,
+        salary: &salary,
     };
     let out = sim::simulate(
         &input,
@@ -331,7 +334,7 @@ fn a_fall_shows_up_as_a_drawdown_that_recovers() {
     let buy = vec![g.buy.clone()];
     let mark = vec![g.mark.clone()];
     let treatments = equity_each(targets.len());
-    let marginal = top_band(months);
+    let salary = top_band(months);
     let input = SimInput {
         buy: &buy,
         mark: &mark,
@@ -342,7 +345,7 @@ fn a_fall_shows_up_as_a_drawdown_that_recovers() {
         months,
         start_month_of_year: 1,
         treatments: &treatments,
-        marginal: &marginal,
+        salary: &salary,
     };
     let out = sim::simulate(&input, &Strategy::Hold);
     let to_today = vec![1.0; months];
@@ -401,7 +404,7 @@ fn months_before_the_first_contribution_hold_nothing() {
             months,
             start_month_of_year: 1,
             treatments: &equity_each(targets.len()),
-            marginal: &top_band(months),
+            salary: &top_band(months),
         },
         &Strategy::Hold,
     );
@@ -456,7 +459,7 @@ fn an_own_band_moves_only_its_own_asset() {
 
     let run = |range_own: BTreeMap<String, Band>| {
         let treatments = equity_each(targets.len());
-    let marginal = top_band(months);
+    let salary = top_band(months);
     let input = SimInput {
             buy: &[a.buy.clone(), b.buy.clone()],
             mark: &[a.mark.clone(), b.mark.clone()],
@@ -467,7 +470,7 @@ fn an_own_band_moves_only_its_own_asset() {
             months,
             start_month_of_year: 1,
             treatments: &treatments,
-            marginal: &marginal,
+            salary: &salary,
         };
         sim::simulate(
             &input,

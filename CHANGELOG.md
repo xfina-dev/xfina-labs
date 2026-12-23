@@ -5,6 +5,18 @@ live as soon as it lands; the dates below are when it did.
 
 ## Unreleased
 
+### Fixed
+
+- A gain taxed at slab rates is now charged what it adds to the year's income tax, instead of
+  the gain multiplied by the marginal rate at the salary. Those agree only for a gain too small
+  to move the taxpayer up the table, and they diverge catastrophically where the salary sits
+  inside a surcharge relief band: there an extra rupee really does cost about a rupee, because
+  relief is clawing the surcharge back, and that rate was being applied to the whole gain. A
+  plan whose salary reached 1,00,91,250 in its final year paid **100.00%** of a 2.7 crore debt
+  gain, against 12.47% for the same plan held in Indian equity. It now pays 40.45%, which is
+  what the bands it spans actually come to. Every debt-containing figure the engine has ever
+  produced for such a plan was overstated.
+
 ### Added
 
 - `--fx FILE` and `--cpi FILE` on the CLI's `run` and `sweep`. A request carries its USD/INR
