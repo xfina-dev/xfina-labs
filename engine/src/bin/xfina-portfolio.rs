@@ -34,16 +34,24 @@ xfina-portfolio -- the Portfolio Engine, without a browser
   run <request.json> [--data DIR]  run a backtest and print the result
       --json                       the whole result as JSON, as the page receives it
       --table                      a summary per strategy (the default)
+      --fx FILE                    a USD/INR series, for assets quoted in dollars
+      --cpi FILE                   a price index, for the Real unit
   sweep <request.json> [--data DIR]  run many mixes over the same history
       --step N                     weights in steps of N% (default 10)
       --out FILE                   write the comparison as CSV (default: stdout)
+      --fx FILE, --cpi FILE        as for `run`
 
 A sweep file holding `base` and `scenarios` is run as written. One holding a
 plain request has every mix in --step increments generated from its assets:
 two assets in tens is 11 runs, three is 66, four is 286.
 
 A request names its files by id. The ids are paths relative to --data (default:
-the request file's own directory), so a request is portable if its paths are.";
+the request file's own directory), so a request is portable if its paths are.
+
+`fx` and `cpi` are carried in a request as (date, value) pairs, because the page
+fetches them from Xfina Data rather than reading them as files. There is nothing
+to fetch from a terminal, so --fx and --cpi read them from files instead. Without
+--fx no asset quoted in dollars can run at all.";
 
 /// The files a run reads, held by the id the request names them by.
 #[derive(Default)]
@@ -167,16 +175,14 @@ fn verify(args: &[String]) -> Result<(), String> {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
-    let path = args
-        .iter()
-        .find(|a| !a.starts_with("--"))
-        .ok_or("run needs a request file.")?;
+    let path = positional(args).ok_or("run needs a request file.")?;
     let path = Path::new(path);
     let as_json = args.iter().any(|a| a == "--json");
 
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let request: RunRequest =
+    let mut request: RunRequest =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    apply_reference(args, &mut request.fx, &mut request.cpi)?;
 
     let source = source_for(&request, args, path)?;
     let out = portfolio::run(&request, &source)?;
@@ -246,6 +252,61 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1))
 }
 
+/// Flags that are followed by a value, so that the value is not mistaken for
+/// the request file.
+const TAKES_VALUE: [&str; 5] = ["--data", "--fx", "--cpi", "--step", "--out"];
+
+/// The first argument that is neither a flag nor a flag's value.
+///
+/// `--data DIR` ahead of the request file used to make the directory the
+/// request: the old reading took the first argument not starting with `--`,
+/// and a flag's value does not start with `--` either.
+fn positional(args: &[String]) -> Option<&String> {
+    let mut skip = false;
+    for a in args {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        if a.starts_with("--") {
+            skip = TAKES_VALUE.contains(&a.as_str());
+            continue;
+        }
+        return Some(a);
+    }
+    None
+}
+
+/// A reference series read from a file as the (date, value) pairs a request
+/// carries: USD/INR to turn dollars into rupees, or a price index for the Real
+/// unit. Stitched the same way an asset's files are, so a reference split over
+/// several files works like any other series.
+fn reference_pairs(path: &str) -> Result<Vec<(String, f64)>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let points = files::parse_points(&text);
+    if points.is_empty() {
+        return Err(format!(
+            "{path}: no dated values in it. A reference series is a CSV with a `date` or `month` column."
+        ));
+    }
+    Ok(points)
+}
+
+/// Fills a request's `fx` and `cpi` from `--fx` and `--cpi`, replacing whatever
+/// the file carried. A request exported from the page already has them.
+fn apply_reference(
+    args: &[String],
+    fx: &mut Vec<(String, f64)>,
+    cpi: &mut Vec<(String, f64)>,
+) -> Result<(), String> {
+    if let Some(path) = flag(args, "--fx") {
+        *fx = reference_pairs(path)?;
+    }
+    if let Some(path) = flag(args, "--cpi") {
+        *cpi = reference_pairs(path)?;
+    }
+    Ok(())
+}
+
 /// Many mixes over one history.
 ///
 /// The file is either a scenario request, written out by hand, or a plain run
@@ -253,16 +314,13 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a String> {
 /// having: it turns "how do these behave together" into every mix at a given
 /// coarseness, which is not a question anybody answers by hand.
 fn sweep(args: &[String]) -> Result<(), String> {
-    let path = args
-        .iter()
-        .find(|a| !a.starts_with("--"))
-        .ok_or("sweep needs a request file.")?;
+    let path = positional(args).ok_or("sweep needs a request file.")?;
     let path = Path::new(path);
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let raw: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
 
-    let request: ScenarioRequest = if raw.get("base").is_some() {
+    let mut request: ScenarioRequest = if raw.get("base").is_some() {
         serde_json::from_value(raw).map_err(|e| format!("{}: {e}", path.display()))?
     } else {
         let base: RunRequest =
@@ -288,6 +346,8 @@ fn sweep(args: &[String]) -> Result<(), String> {
             .collect();
         ScenarioRequest { base, scenarios }
     };
+
+    apply_reference(args, &mut request.base.fx, &mut request.base.cpi)?;
 
     let source = source_for(&request.base, args, path)?;
     eprintln!(

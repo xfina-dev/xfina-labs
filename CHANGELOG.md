@@ -7,6 +7,20 @@ live as soon as it lands; the dates below are when it did.
 
 ### Added
 
+- `--fx FILE` and `--cpi FILE` on the CLI's `run` and `sweep`. A request carries its USD/INR
+  and price-index series as inline date-value pairs because the page fetches them from Xfina
+  Data, and there is nothing to fetch from a terminal. Without them no asset quoted in dollars
+  could run from the CLI at all, which was most of the catalogue.
+- `parse_points` in `engine/src/files.rs`, reading a reference series as Xfina Data publishes
+  it. This was the page's `parsePoints`, and the CLI needed the same reading.
+
+### Fixed
+
+- `run --data DIR request.json` read the directory as the request file. The old reading took
+  the first argument that did not begin with `--`, and a flag's value does not either.
+
+### Added
+
 - Run says so when the plan invests nothing, instead of running and handing back a table of
   zeros. A zero lumpsum with a zero savings rate is a plan that can only answer zero, and a
   screen full of zeros reads as a broken engine rather than an empty portfolio. Whether a plan

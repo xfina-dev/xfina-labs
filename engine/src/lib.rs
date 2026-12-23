@@ -486,3 +486,11 @@ fn to_js(value: &serde_json::Value) -> Result<JsValue, JsValue> {
         .serialize(&serializer)
         .map_err(|e| JsValue::from_str(&format!("Serialization error: {e}")))
 }
+
+/// Reads a reference series -- USD/INR, a price index -- as Xfina Data
+/// publishes it. The page used to parse these itself; the CLI needs the same
+/// reading, and two readings of one file format is one too many.
+#[wasm_bindgen(js_name = parsePoints)]
+pub fn parse_points(text: &str) -> Result<JsValue, JsValue> {
+    to_js(&serde_json::json!(files::parse_points(text)))
+}

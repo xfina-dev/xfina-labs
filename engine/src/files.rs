@@ -158,3 +158,111 @@ pub fn read_series(
 
     Ok((series, report))
 }
+
+/// Reads a reference series as Xfina Data publishes it: a header naming a
+/// `date` or `month` column, then one row per date with its value.
+///
+/// Reference series are not publisher files and the publisher parser does not
+/// recognise them, so they have their own reading. Where a file prints more
+/// than one value column the mean is taken, which is what makes SBI's sheet
+/// usable: it prints the TT buy and TT sell rates and the rate that matters is
+/// between them.
+///
+/// A row whose date is not `YYYY-MM-DD` or `YYYY-MM` is skipped rather than
+/// refused, because these files carry footers, and so is a row with no positive
+/// value, because a gap is published as a blank.
+///
+/// This lived in the page as `parsePoints`, which left the CLI unable to read a
+/// USD/INR series at all, and with it any asset quoted in dollars.
+pub fn parse_points(text: &str) -> Vec<(String, f64)> {
+    let mut lines = text.trim().lines();
+    let Some(header) = lines.next() else {
+        return Vec::new();
+    };
+    let head: Vec<String> = header
+        .split(',')
+        .map(|h| h.trim().to_ascii_lowercase())
+        .collect();
+    // No named date column means the first one is it, which is the convention
+    // these files follow anyway.
+    let date_at = head
+        .iter()
+        .position(|h| h == "date" || h == "month")
+        .unwrap_or(0);
+
+    let mut out = Vec::new();
+    for line in lines {
+        let cells: Vec<&str> = line.split(',').collect();
+        let date = cells.get(date_at).map_or("", |c| c.trim());
+        if !is_date(date) {
+            continue;
+        }
+        let values: Vec<f64> = cells
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != date_at)
+            .filter_map(|(_, c)| c.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .collect();
+        if values.is_empty() {
+            continue;
+        }
+        out.push((date.to_string(), values.iter().sum::<f64>() / values.len() as f64));
+    }
+    out
+}
+
+/// `YYYY-MM-DD` or `YYYY-MM`, digits and dashes only.
+fn is_date(text: &str) -> bool {
+    let shape: Vec<bool> = text.chars().map(|c| c.is_ascii_digit()).collect();
+    let dashes_at = |want: &[usize]| want.iter().all(|i| text.as_bytes().get(*i) == Some(&b'-'));
+    match text.len() {
+        7 => shape.iter().enumerate().all(|(i, d)| *d == (i != 4)) && dashes_at(&[4]),
+        10 => shape.iter().enumerate().all(|(i, d)| *d == (i != 4 && i != 7)) && dashes_at(&[4, 7]),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod point_tests {
+    use super::parse_points;
+
+    #[test]
+    fn reads_a_published_reference_series() {
+        let csv = "date,inr_per_usd\n1973-01-02,8.02\n1973-01-03,8.02\n";
+        assert_eq!(
+            parse_points(csv),
+            vec![("1973-01-02".into(), 8.02), ("1973-01-03".into(), 8.02)]
+        );
+    }
+
+    /// A monthly index names its column `month`, and the month stands for its
+    /// first day further down.
+    #[test]
+    fn reads_a_monthly_index() {
+        let csv = "month,index\n1957-01,0.964\n2026-07,195.5\n";
+        assert_eq!(parse_points(csv), vec![("1957-01".into(), 0.964), ("2026-07".into(), 195.5)]);
+    }
+
+    /// SBI prints what it charges to buy and what it charges to sell; the rate
+    /// a transfer gets is between them.
+    #[test]
+    fn several_value_columns_are_averaged() {
+        let csv = "date,tt_buy,tt_sell\n2020-01-06,71.0,73.0\n";
+        assert_eq!(parse_points(csv), vec![("2020-01-06".into(), 72.0)]);
+    }
+
+    /// Footers, blank values and anything that is not a date are skipped, not
+    /// refused: these files have all three.
+    #[test]
+    fn unusable_rows_are_skipped() {
+        let csv = "date,value\n2020-01-06,71.0\n2020-01-07,\n2020-01-08,0\nSource: BIS\n,\n";
+        assert_eq!(parse_points(csv), vec![("2020-01-06".into(), 71.0)]);
+    }
+
+    #[test]
+    fn a_file_with_only_a_header_is_empty() {
+        assert!(parse_points("date,value\n").is_empty());
+        assert!(parse_points("").is_empty());
+    }
+}

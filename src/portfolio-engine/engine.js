@@ -11,7 +11,8 @@
 // parsed series stay inside the module, and nothing is uploaded.
 import init, { readFile as wasmReadFile, dropFile, clearFiles, fileCsv, seriesCsv, run as wasmRun, version,
   planRows as wasmPlanRows, salarySpan as wasmSalarySpan, incomeTax as wasmIncomeTax,
-  taxClass as wasmTaxClass, taxClassLabels as wasmTaxClassLabels } from './engine-pkg/engine.js';
+  taxClass as wasmTaxClass, taxClassLabels as wasmTaxClassLabels,
+  parsePoints as wasmParsePoints } from './engine-pkg/engine.js';
 
 /// What the module was built from, for the footer and the exported JSON, and
 /// for telling a stored reading of a file apart from what this build would
@@ -85,23 +86,9 @@ export async function referencePoints(path) {
 // `date,value` with a heading row; a rate sheet has a buy and a sell column, in
 // which case their mid-point is the rate. Anything unparseable is skipped
 // rather than passed on as a zero.
-export function parsePoints(text) {
-  const lines = text.trim().split(/\r?\n/);
-  if (!lines.length) return [];
-  const head = lines[0].split(',').map((h) => h.trim().toLowerCase());
-  const dateAt = Math.max(0, head.findIndex((h) => h === 'date' || h === 'month'));
-  const columns = head.map((h, i) => (i === dateAt ? -1 : i)).filter((i) => i >= 0);
-  const out = [];
-  for (const line of lines.slice(1)) {
-    const cells = line.split(',');
-    const date = (cells[dateAt] || '').trim();
-    if (!/^\d{4}-\d{2}(-\d{2})?$/.test(date)) continue;
-    const values = columns.map((i) => Number(cells[i])).filter((v) => Number.isFinite(v) && v > 0);
-    if (!values.length) continue;
-    out.push([date, values.reduce((a, b) => a + b, 0) / values.length]);
-  }
-  return out;
-}
+// Reads a reference series as Xfina Data publishes it. The engine's own reading, so the CLI and the page agree
+// on what a USD/INR file says: see `parse_points` in engine/src/files.rs for what it skips and why.
+export const parsePoints = (text) => wasmParsePoints(text);
 
 // -----------------------------------------------------------------------------
 // The engine's own arithmetic, for the figures the page draws before a run
