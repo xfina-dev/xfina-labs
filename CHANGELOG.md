@@ -7,6 +7,12 @@ live as soon as it lands; the dates below are when it did.
 
 ### Fixed
 
+- A perpetual rebalance now carries its step-down window in its name, as `10% → 5% over 12m`.
+  Two perpetual runs differing only in that window behave differently but were showing the same
+  name, so a comparison of them could not say which row was which.
+
+### Fixed
+
 - A gain taxed at slab rates is now charged what it adds to the year's income tax, instead of
   the gain multiplied by the marginal rate at the salary. Those agree only for a gain too small
   to move the taxpayer up the table, and they diverge catastrophically where the salary sits

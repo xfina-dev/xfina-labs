@@ -297,11 +297,14 @@ fn name_of(strategy: &Strategy) -> String {
                 ", own ranges"
             }
         ),
+        // The step-down window belongs in the name: two perpetual runs that differ only in it
+        // behave differently, and without it they are the same row in a comparison.
         Strategy::Perpetual {
             max_drift,
             min_drift,
+            sell_months,
             ..
-        } => format!("Perpetual rebalance · {max_drift}% → {min_drift}%"),
+        } => format!("Perpetual rebalance · {max_drift}% → {min_drift}% over {sell_months}m"),
     }
 }
 
