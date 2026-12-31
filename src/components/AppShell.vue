@@ -16,7 +16,10 @@ const props = defineProps({
 });
 
 // Add a tool here and it appears in every page's picker.
-const TOOLS = [{ path: '/portfolio-engine/', label: 'Portfolio Engine' }];
+const TOOLS = [
+  { path: '/portfolio-engine/', label: 'Portfolio Engine' },
+  { path: '/funding-engine/', label: 'Funding Engine' },
+];
 const HOME = '/';
 
 // Each tool is its own page, so picking one loads it.
