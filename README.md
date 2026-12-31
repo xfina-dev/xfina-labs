@@ -5,6 +5,7 @@ Experimental finance tools at [labs.xfina.dev](https://labs.xfina.dev). Static, 
 | Tool | Path | Status |
 |---|---|---|
 | Portfolio Engine: multi-asset portfolio backtesting (bring your own data) | `/portfolio-engine/` | design mock |
+| Funding Engine: pay upfront, or let the bank pay and pay it back, and which leaves you with more | `/funding-engine/` | new |
 | Data guide: where to download each dataset and the file format | `/portfolio-engine/get-data/` | design mock |
 
 ## Stack and theme
@@ -19,6 +20,20 @@ Labs keeps only its own composition: `src/components/AppShell.vue` (xfina-ui's h
 npm install
 npm run dev
 ```
+
+## Funding Engine
+
+The maths and the tax rates are [Xfingine](https://github.com/xfina-dev/xfingine)'s `funding` engine, loaded as its own WASM module (`xfingine/funding`); Labs keeps no copy of either. `src/funding-engine/` holds the rest:
+
+- `comparison.js`: the comparison as plain data, its request to the engine, and its saved form. A setup that is unfinished or out of range is left out with the engine's reason. The price can fall due at once, in equal stages, or in the visitor's own. A loan's EMIs can start later, with the interest until then added to the loan or paid as pre-EMIs. Growth is a range, and interest rates follow the past or the visitor's own changes, the same for every floating loan. Every way to pay is run for each pair of their cases, all measured on the day the last loan of any case ends. A comparison is two scenarios: paying upfront, by any number of ways from cash flow or by selling investments, and letting the bank pay, by any number of card EMIs and loans. It has at least one of the first. Borrowing is set against the best upfront way, unless another is picked. `scenarios` gives the lead of each way to borrow by the last day: what the money not paid upfront earned, less what the bank took over paying upfront. The chart draws the money still kept (the engine's `growthByMonth` of the one less the other) against what is still owed (`owedByMonth`). Inflation changes how large a lead is, never whose it is. One Nominal | Real switch, as in Portfolio Engine, sets the unit of every result: as the money moves, or in the rupees of the payment date. It is pinned with the growth, repo rate and inflation cases in one bar while the results scroll. `leads` finds the growth rate at which borrowing starts to win, which is also its true cost a year: interest, GST, fees and any discount missed, as one rate.
+- `BeforeBorrowing.vue`: advice shown with every result, the same whatever the figures: what to have in place first, and when not to borrow. The headline also says how borrowing ends up at the other growth rates, so a gain is never shown without its risk.
+- `pastRates.js`: the low, average and high paths of the repo rate, one set for every floating loan, from the RBI's past policy rates on [Xfina Data](https://data.xfina.dev). A past period counts if it began within 1 point of today's rate, and is ranked by its first five years. A visitor can instead start from any month since April 2001 with three years after it (`StartPicker.vue`). Every path starts at the latest repo rate. Where the past runs out, the path is replayed backwards, so it never goes flat for good and never leaves the levels the rate has really been at. `SINCE` holds the RBI's decisions that the data file does not have yet: add each new one there, and remove it once the file has it. Also the lowest, average and highest yearly inflation over every stretch of 1 to 20 years since 2001, from the IMF's consumer prices there; it is taken out of future amounts and never changes the ranking. These two files are the page's only requests to another site, made when the page needs past figures it does not have, and they send nothing about the visitor's comparison. A comparison keeps its own copy of what it uses, so a link gives the same answer later.
+- `share.js`: the whole comparison in a link's hash, compressed, as slidetake.com shares a deck. The hash never reaches a server. **Analytics must never read the page's address**, as a link carries the income range and setup names; a test checks this.
+- `store.js`: the visitor's own comparison is saved in the browser. A shared link opens beside it and is saved only if they choose to keep it. Results are those of the last Run, and Share shares that run; a link opens already run. The last 50 runs are kept as inputs only, and worked out again when opened.
+
+A change to what is saved needs a new `VERSION` in `comparison.js`: links of another version are refused with a clear message rather than half read.
+
+`npm run test:js` runs the tests.
 
 ## Deploy
 

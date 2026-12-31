@@ -17,6 +17,7 @@ export default defineConfig({
       input: {
         main: path.resolve(import.meta.dirname, 'index.html'),
         portfolioEngine: path.resolve(import.meta.dirname, 'portfolio-engine/index.html'),
+        fundingEngine: path.resolve(import.meta.dirname, 'funding-engine/index.html'),
         getData: path.resolve(import.meta.dirname, 'portfolio-engine/get-data/index.html'),
       },
     },

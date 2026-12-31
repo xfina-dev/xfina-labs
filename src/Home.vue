@@ -4,6 +4,7 @@ import AppShell from '@/components/AppShell.vue';
 
 const tools = [
   { path: '/portfolio-engine/', name: 'Portfolio Engine', desc: 'Backtest an asset mix the way you\'d actually invest: a lumpsum, then a share of your salary every month, rebalanced by the rules you choose. Runs in your browser.', status: 'design mock' },
+  { path: '/funding-engine/', name: 'Funding Engine', desc: 'Pay upfront, or let the bank pay and pay it back slowly? See which leaves you with more, after interest, tax, fees and rewards. Runs in your browser.', status: 'new' },
 ];
 </script>
 
